@@ -2,6 +2,7 @@ import { address, getBase58Decoder, signature } from '@solana/kit';
 import { sage } from '@aephia/atlas-kit/bindings';
 import { ZINK_PTR_GAME_ADDRESS, ZINK_PTR_PROGRAM_ADDRESSES } from '@aephia/atlas-kit/client';
 import { decodeRecord } from './c4-decoder.mjs';
+import { projectFleetActivity } from './c4-fleet-activity.js';
 
 export const PTR_START_SLOT = 69_275_841;
 const COMMITMENT = 'finalized';
@@ -202,6 +203,7 @@ function snapshot(store, profile, recentLimit) {
 
 export function createPtrSync(store, { rpc = createPtrRpc() } = {}) {
   const pending = new Map();
+  const activityByProfile = new Map();
   async function sync(profile) {
     store.rememberFleets(profile, await discoverFleets(rpc, profile));
     const fleets = store.fleets(profile);
@@ -223,6 +225,7 @@ export function createPtrSync(store, { rpc = createPtrRpc() } = {}) {
     }
     await resolveBlockOrder(rpc, store, profile, true);
     store.finish(profile, cursors, new Date().toISOString());
+    activityByProfile.delete(profile);
     return rows.length;
   }
 
@@ -234,6 +237,17 @@ export function createPtrSync(store, { rpc = createPtrRpc() } = {}) {
       const owner = address(profile);
       await resolveBlockOrder(rpc, store, owner);
       return { ...projectFleetHistory(store, owner), checkedAt: store.checkedAt(owner) };
+    },
+    async readActivity(profile) {
+      const owner = address(profile);
+      if (!activityByProfile.has(owner)) {
+        await resolveBlockOrder(rpc, store, owner);
+        const { transactions } = projectFleetHistory(store, owner);
+        activityByProfile.set(owner, {
+          ...projectFleetActivity(transactions), checkedAt: store.checkedAt(owner),
+        });
+      }
+      return activityByProfile.get(owner);
     },
     sync(profile) {
       const owner = address(profile);

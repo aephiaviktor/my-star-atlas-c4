@@ -1,7 +1,16 @@
 // C4-only navigation placement and persistent My Fleets column controls.
-const c4FleetColumns = [['fleet','Fleet'],['ownership','Ownership'],['ships','Ships'],['requiredCrew','Required Crew'],['state','State'],['account','Account'],['updated','Updated']];
+const c4FleetColumns = [['fleet','Fleet'],['ownership','Ownership'],['ships','Ships'],['requiredCrew','Required Crew'],['role','Role'],['state','State'],['account','Account'],['updated','Updated']];
 let c4FleetVisible;
-try { const current=localStorage.getItem('c4-fleet-columns-v3');const old=JSON.parse(localStorage.getItem('c4-fleet-columns-v2')||localStorage.getItem('c4-fleet-columns'));const saved=current?JSON.parse(current):(Array.isArray(old)?[...old,'updated']:null);c4FleetVisible=new Set(Array.isArray(saved)?saved:c4FleetColumns.map(c=>c[0])); } catch { c4FleetVisible=new Set(c4FleetColumns.map(c=>c[0])); }
+const c4FleetColumnKey = 'c4-fleet-columns-v4';
+try {
+ const current = localStorage.getItem(c4FleetColumnKey);
+ const previous = localStorage.getItem('c4-fleet-columns-v3');
+ const older = localStorage.getItem('c4-fleet-columns-v2') || localStorage.getItem('c4-fleet-columns');
+ const saved = JSON.parse(current ?? previous ?? older);
+ c4FleetVisible = new Set(Array.isArray(saved) ? saved : c4FleetColumns.map(column => column[0]));
+ if (!current) c4FleetVisible.add('role');
+ if (!current && !previous) c4FleetVisible.add('updated');
+} catch { c4FleetVisible = new Set(c4FleetColumns.map(column => column[0])); }
 function renderC4FleetRows(fleets, emptyMessage) {
  const shown=c4FleetColumns.filter(([key])=>c4FleetVisible.has(key));
  const table=fleetTableBody.closest('table'), head=document.createElement('tr');
@@ -13,6 +22,11 @@ function renderC4FleetRows(fleets, emptyMessage) {
   else if(key==='account'){cell=createAccountCell(fleet.key);const copy=document.createElement('button');copy.type='button';copy.className='c4-copy-address';copy.textContent='Copy';copy.setAttribute('aria-label',`Copy fleet address ${fleet.key}`);copy.onclick=async event=>{event.stopPropagation();try{await navigator.clipboard.writeText(fleet.key);copy.textContent='Copied';}catch{copy.textContent='Copy failed';}setTimeout(()=>{copy.textContent='Copy';},1200);};cell.append(copy);}
   else if(key==='updated')cell=createTextCell(fleet.updatedAt?new Date(fleet.updatedAt).toLocaleString():'Update failed');
   else if(key==='requiredCrew')cell=createTextCell(fleet.requiredCrew==null?'Required crew unavailable':BigInt(fleet.requiredCrew).toLocaleString());
+  else if (key === 'role') {
+   cell = createTextCell(fleet.role ?? 'Unclassified');
+   const evidence = fleet.roleEvidence;
+   cell.title = evidence ? `${evidence.action} · slot ${evidence.slot} · ${evidence.signature}` : 'No qualifying action in the imported fleet history';
+  }
   else if(key==='ships'){
    if(fleet.shipsError)cell=createTextCell(fleet.shipsError);
    else if(!fleet.ships?.length)cell=createTextCell('No ships');
@@ -24,7 +38,7 @@ function renderC4FleetRows(fleets, emptyMessage) {
 }
 const fleetControls=document.createElement('div');fleetControls.id='c4-fleet-columns';fleetControls.className='nav-subsection';fleetControls.hidden=true;
 const title=document.createElement('span');title.className='nav-subsection-title';title.textContent='Columns';fleetControls.append(title);
-for(const [key,label] of c4FleetColumns){const l=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.checked=c4FleetVisible.has(key);input.onchange=()=>{input.checked?c4FleetVisible.add(key):c4FleetVisible.delete(key);localStorage.setItem('c4-fleet-columns-v3',JSON.stringify([...c4FleetVisible]));renderFleetSearch();};l.append(input,document.createTextNode(label));fleetControls.append(l);}
+for(const [key,label] of c4FleetColumns){const l=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.checked=c4FleetVisible.has(key);input.onchange=()=>{input.checked?c4FleetVisible.add(key):c4FleetVisible.delete(key);localStorage.setItem(c4FleetColumnKey,JSON.stringify([...c4FleetVisible]));renderFleetSearch();};l.append(input,document.createTextNode(label));fleetControls.append(l);}
 document.querySelector('[data-section="fleet"]').after(fleetControls);
 for(const [section,id] of [['earnings','earnings-column-controls'],['optimization','optimization-column-controls']])document.querySelector(`[data-section="${section}"]`).after(document.getElementById(id));
 // First click changes the view; subsequent clicks toggle only its controls.

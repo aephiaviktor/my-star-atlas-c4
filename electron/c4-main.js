@@ -87,12 +87,34 @@ if (!app.requestSingleInstanceLock()) {
         }
         return result;
       }, force);
-    handle('fleet:list',async (options={})=>{
-     const saved=await settings.get();
-     const faction=['MUD','ONI','USTUR'].includes(options.faction)?options.faction:saved.faction;
-     const profile=saved.playerProfiles?.[faction];
-     if(!profile)return {ok:false,error:'Configure a C4 player profile'};
-     return readFleet(faction,profile,options.trigger==='manual');
+    function profileFor(saved, faction) {
+      const selected = ['MUD', 'ONI', 'USTUR'].includes(faction) ? faction : saved.faction;
+      return { faction: selected, profile: saved.playerProfiles?.[selected] };
+    }
+    async function readActivity(profile, force) {
+      const ptr = await getPtrSync();
+      let warning;
+      if (force) {
+        try { await ptr.sync(profile); }
+        catch (error) { warning = `Transaction sync interrupted. ${error.message}`; }
+      }
+      return { ...await ptr.readActivity(profile), warning };
+    }
+    handle('fleet:list', async (options = {}) => {
+      const { faction, profile } = profileFor(await settings.get(), options.faction);
+      if (!profile) return { ok: false, error: 'Configure a C4 player profile' };
+      const force = options.trigger === 'manual';
+      const [result, activity] = await Promise.all([
+        readFleet(faction, profile, force),
+        readActivity(profile, force).catch(error => ({ warning: error.message })),
+      ]);
+      return {
+        ...result, roleWarning: activity.warning, rolesCheckedAt: activity.checkedAt,
+        fleets: result.fleets.map(fleet => {
+          const roleEvidence = activity.roles?.get(fleet.key) ?? null;
+          return { ...fleet, role: roleEvidence?.role ?? 'Unclassified', roleEvidence };
+        }),
+      };
     });
     const installUpdates = process.platform === 'win32' && !app.isPackaged;
     const currentVersion = require('../package.json').version;
@@ -124,8 +146,7 @@ if (!app.requestSingleInstanceLock()) {
       handle(channel, async (options = {}) => {
         try {
           const saved = await settings.get();
-          const faction = ['MUD', 'ONI', 'USTUR'].includes(options.faction) ? options.faction : saved.faction;
-          const profile = saved.playerProfiles?.[faction];
+          const { faction, profile } = profileFor(saved, options.faction);
           if (!profile) return { ok: false, error: 'Configure a C4 player profile' };
           const ptrSync = await getPtrSync();
           let syncWarning;
@@ -148,8 +169,21 @@ if (!app.requestSingleInstanceLock()) {
         }
       });
     }
+    const { scanningReport } = require('./c4-scanning-report');
+    async function readScanning(options) {
+      const { profile } = profileFor(await settings.get(), options.faction);
+      if (!profile) return { ok: false, error: 'Configure a C4 player profile' };
+      try {
+        const activity = await readActivity(profile, options.force === true);
+        return { ...scanningReport(activity, options.fleetFilter), warning: activity.warning };
+      } catch (error) {
+        return { ok: false, error: error.message };
+      }
+    }
+    handle('sdu:daily', (options = {}) => readScanning(options));
+    handle('consumption:scanning', (options = {}) => readScanning(options));
     const empty = () => ({ ok: true, rows: [], fleets: [], resources: [], days: [], events: [], trades: [], rawTransactions: [], checkedAt: new Date().toISOString() });
-    for (const name of ['earnings:snapshot', 'earnings:cargo-allocation', 'marketplace:snapshot', 'marketplace:sync', 'sdu:daily', 'sdu:consumption', 'crafting:daily', 'production:daily', 'consumption:crafting', 'consumption:upgrading', 'consumption:scanning', 'consumption:cargo', 'consumption:total', 'pcr:daily', 'inventory:daily', 'optimization:scanning', 'optimization:upgrading', 'telemetry:rpc-usage-day']) handle(name, empty);
+    for (const name of ['earnings:snapshot', 'earnings:cargo-allocation', 'marketplace:snapshot', 'marketplace:sync', 'sdu:consumption', 'crafting:daily', 'production:daily', 'consumption:crafting', 'consumption:upgrading', 'consumption:cargo', 'consumption:total', 'pcr:daily', 'inventory:daily', 'optimization:scanning', 'optimization:upgrading', 'telemetry:rpc-usage-day']) handle(name, empty);
     handle('rpc-limiter:send-settings', () => ({ ok: false, error: 'Not connected in the empty C4 shell' }));
     win = new BrowserWindow({
       width: 1440, height: 920, minWidth: 1100, minHeight: 720,

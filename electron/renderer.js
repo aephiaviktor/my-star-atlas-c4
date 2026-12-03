@@ -2301,13 +2301,17 @@ function renderSduChart(result) {
     result.selectedFleet || selectedScanningFleet
   );
 
+  if (result.scanActivity) {
+    renderC4ScanActivity(result);
+    return;
+  }
+
   const days = Array.isArray(result.days) ? result.days : [];
   if (!days.length) {
     renderSduEmpty('No SDU data found');
     return;
   }
 
-  const maxValue = Math.max(...days.map((day) => Number(day.value) || 0), 1);
   setText(sduTotalValue, formatWholeNumber(result.total));
   setText(
     sduTotalNote,
@@ -2337,23 +2341,56 @@ function renderSduChart(result) {
     : null;
   setText(sduTopFleetValue, topFleet?.label || '--');
   setText(sduTopFleetNote, topFleet ? `${formatWholeNumber(topFleet.total)} SDU` : 'No fleet data');
+  renderScanningBars(days, 'SDU', 3);
+}
+
+function renderScanningBars(days, unit, minimumHeight = 0) {
+  const maxValue = Math.max(...days.map(day => Number(day.value) || 0), 1);
   sduChartBars.textContent = '';
   sduChartBars.appendChild(createYAxis(maxValue));
 
   for (const day of days) {
     const value = Number(day.value) || 0;
-    const height = Math.max(3, Math.round((value / maxValue) * 100));
     const bar = document.createElement('div');
     bar.className = 'resource-chart-bar';
-    bar.title = `${day.label}: ${formatWholeNumber(value)} SDU`;
+    bar.title = `${day.label}: ${formatWholeNumber(value)} ${unit}`;
 
     const fill = document.createElement('span');
     fill.className = 'resource-chart-fill';
-    fill.style.height = `${height}%`;
+    fill.style.height = `${Math.max(minimumHeight, value / maxValue * 100)}%`;
     fill.style.background = getAssetChartFill('Survey Data Unit');
     bar.appendChild(fill);
     sduChartBars.appendChild(bar);
   }
+}
+
+function renderC4ScanActivity(result) {
+  const { checkedAt, days, fleets, recoveries, total, selectedFleet, warning } = result;
+  if (!checkedAt) {
+    renderSduEmpty(warning || 'Select Refresh data to import C4 transactions.');
+    return;
+  }
+  const topFleet = selectedFleet
+    ? fleets.find(fleet => fleet.value === selectedFleet)
+    : fleets.reduce((top, fleet) => !top || fleet.total > top.total ? fleet : top, null);
+  setText(sduTotalValue, formatWholeNumber(total));
+  setText(sduTotalNote, `Synced ${formatCheckedAt(checkedAt)}`);
+  setText(sduAvgValue, formatWholeNumber(recoveries));
+  setText(sduAvgNote, 'Loot quantities unavailable in transaction history');
+  setText(sduTopFleetValue, topFleet?.label || '--');
+  setText(sduTopFleetNote, topFleet ? `${formatWholeNumber(topFleet.total)} attempts` : 'No recorded attempts');
+  setText(sduDaysActiveValue, formatWholeNumber(days.filter(day => day.value > 0).length));
+  setText(sduDaysActiveNote, 'Days with recorded scan attempts');
+  setText(sduChartTotal, formatWholeNumber(total));
+  if (warning) setText(scanningFleetNote, warning);
+  if (!total) {
+    const empty = document.createElement('div');
+    empty.className = 'chart-empty';
+    empty.textContent = 'No scan attempts in the imported history for this selection.';
+    sduChartBars.replaceChildren(empty);
+    return;
+  }
+  renderScanningBars(days, 'attempts');
 }
 
 function renderMiningEmpty(message) {
@@ -3294,6 +3331,22 @@ function renderConsScanning(result) {
   setCachedFactionResult(normalizeFaction(latestSettings?.faction), 'consScanning', result);
   setCachedFilterResult(normalizeFaction(latestSettings?.faction), 'consScanning', result, selectedConsScanningStarbase, selectedConsScanningFleet);
 
+  if (result.scanActivity) {
+    const message = result.warning || (result.checkedAt
+      ? 'The imported transactions do not establish how much each scan consumed.'
+      : 'Select Refresh data to import C4 transactions.');
+    renderConsScanningEmpty(message);
+    if (result.checkedAt) {
+      latestConsScanningResult = result;
+      selectedConsScanningFleet = updateSelectOptions(
+        consScanningFleetFilter, result.fleets, result.selectedFleet, 'All Fleets'
+      );
+      setText(consScanningFilterNote, `${formatWholeNumber(result.total)} scan attempts in imported history`);
+      setText(consScanningTotalNote, 'Consumption quantities unavailable');
+    }
+    return;
+  }
+
   selectedConsScanningStarbase = updateSelectOptions(
     consScanningStarbaseFilter,
     result.starbases,
@@ -3374,6 +3427,26 @@ async function refreshConsScanning({
   starbaseFilter = selectedConsScanningStarbase,
   fleetFilter = selectedConsScanningFleet,
 } = {}) {
+  if (api.ptrTransactions) {
+    if (!getActivePlayerProfile(settings)) {
+      renderConsScanningEmpty('Configure a C4 player profile in Settings');
+      return;
+    }
+    const context = getRefreshContext({ fleetFilter });
+    const request = requestGuard.begin('consumption:scanning', context);
+    const isCurrent = () => currentSection === 'production' && currentSubtab === 'consumption'
+      && currentConsumptionSubtab === 'scanning'
+      && requestGuard.isCurrent(request, getRefreshContext({ fleetFilter: selectedConsScanningFleet }));
+    try {
+      const result = await api.getDailyConsumptionScanning({ faction: context.faction, fleetFilter, force });
+      if (!isCurrent()) return;
+      if (result?.ok) renderConsScanning(result);
+      else renderConsScanningEmpty(result?.error || 'C4 data unavailable');
+    } catch (error) {
+      if (isCurrent()) renderConsScanningEmpty(error.message);
+    }
+    return;
+  }
   const telemetryTrigger = typeof rendererTelemetryTrigger !== 'undefined' && typeof TELEMETRY_TRIGGERS !== 'undefined' && TELEMETRY_TRIGGERS.has(rendererTelemetryTrigger)
     ? rendererTelemetryTrigger
     : 'unknown';
@@ -5083,7 +5156,25 @@ function formatInfluxFailure(error) {
   return 'Influx request failed';
 }
 
-async function refreshDailySdu() {
+async function refreshDailySdu({ force = false } = {}) {
+  if (api.ptrTransactions) {
+    if (!getActivePlayerProfile()) {
+      renderSduEmpty('Configure a C4 player profile in Settings');
+      return;
+    }
+    const context = getRefreshContext({ fleetFilter: selectedScanningFleet });
+    const request = requestGuard.begin('scanning:daily', context);
+    const isCurrent = () => requestGuard.isCurrent(request, getRefreshContext({ fleetFilter: selectedScanningFleet }));
+    try {
+      const result = await api.getDailySdu({ faction: context.faction, fleetFilter: context.fleetFilter, force });
+      if (!isCurrent()) return;
+      if (result?.ok) renderSduChart(result);
+      else renderSduEmpty(result?.error || 'C4 data unavailable');
+    } catch (error) {
+      if (isCurrent()) renderSduEmpty(error.message);
+    }
+    return;
+  }
   if (!hasInfluxSettings(latestSettings || getFormPayload())) {
     renderSduEmpty('Awaiting C4 data source');
     return;
@@ -5213,9 +5304,12 @@ function renderFleetSearch() {
   const ownedCount = Number(latestFleetResult.ownedFleetCount ?? 0);
   const managedCount = Number(latestFleetResult.managedFleetCount ?? 0);
   const filterPrefix = hasQuery ? `${filteredFleets.length} of ${fleets.length}` : `${fleets.length}`;
-  setFleetStatus(
-    `${filterPrefix} fleets loaded from z.ink at ${formatCheckedAt(latestFleetResult.checkedAt)}`
-  );
+  const fleetStatus = `${filterPrefix} fleets loaded from z.ink at ${formatCheckedAt(latestFleetResult.checkedAt)}`;
+  const { roleWarning, rolesCheckedAt } = latestFleetResult;
+  const roleStatus = roleWarning || (rolesCheckedAt
+    ? `Roles synced ${formatCheckedAt(rolesCheckedAt)}`
+    : 'Select Refresh data to import fleet roles');
+  setFleetStatus(`${fleetStatus} · ${roleStatus}`);
 }
 
 function renderFleets(result) {
@@ -10147,6 +10241,8 @@ function setActiveSection(section) {
 function refreshVisibleProductionSubtab() {
   if (currentSubtab === 'mining') return refreshDailyMining();
   if (currentSubtab === 'consumption' && currentConsumptionSubtab === 'mining') return refreshConsMining();
+  if (api.ptrTransactions && currentSubtab === 'scanning') return refreshDailySdu();
+  if (api.ptrTransactions && currentSubtab === 'consumption' && currentConsumptionSubtab === 'scanning') return refreshConsScanning();
   if (!hasInfluxSettings(latestSettings || getFormPayload())) return Promise.resolve();
   if (currentSubtab === 'scanning') return latestSduResult ? Promise.resolve() : refreshDailySdu();
   if (currentSubtab === 'crafting') return latestCraftingResult ? Promise.resolve() : refreshDailyCrafting();
@@ -10231,7 +10327,7 @@ function refreshCurrentVisibleData() {
     return currentOptimizationView === 'analytics' ? refreshScanningOptimizationAnalyticsData({ force: true }) : refreshScanningOptimization({ force: true });
   }
   if (currentSection !== 'production') return Promise.resolve();
-  if (currentSubtab === 'scanning') return refreshDailySdu();
+  if (currentSubtab === 'scanning') return refreshDailySdu({ force: true });
   if (currentSubtab === 'mining') return refreshDailyMining({ force: true });
   if (currentSubtab === 'crafting') return refreshDailyCrafting();
   if (currentSubtab === 'production') return refreshDailyProduction();
@@ -10260,6 +10356,7 @@ function setActiveSubtab(subtab) {
     panel.classList.toggle('active', panel.dataset.productionPanel === subtab);
   });
   updateTitle();
+  if (subtab === 'scanning' && api.ptrTransactions) refreshDailySdu();
   if (subtab === 'mining') {
     refreshDailyMining();
   }
@@ -10270,7 +10367,9 @@ function setActiveSubtab(subtab) {
     refreshDailyProduction();
   }
   if (subtab === 'consumption') {
-    if (currentConsumptionSubtab === 'mining' || hasInfluxSettings(latestSettings || getFormPayload())) refreshVisibleConsumptionIdentity();
+    if (currentConsumptionSubtab === 'mining'
+      || (api.ptrTransactions && currentConsumptionSubtab === 'scanning')
+      || hasInfluxSettings(latestSettings || getFormPayload())) refreshVisibleConsumptionIdentity();
   }
   if (subtab === 'pct-charts') {
     if (!latestPcrResult && hasInfluxSettings(latestSettings || getFormPayload())) {

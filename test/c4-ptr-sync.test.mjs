@@ -66,6 +66,9 @@ test('PTR sync excludes older phases, resumes safely and orders reused fleet add
   const sync = createPtrSync(store, { rpc });
   assert.equal(await sync.sync(profile), 3);
   assert.ok(!fetched.includes(old.signature));
+  const firstActivity = await sync.readActivity(profile);
+  assert.equal(firstActivity.roles.size, 0);
+  assert.strictEqual(await sync.readActivity(profile), firstActivity);
   const initial = sync.read(profile);
   assert.deepEqual(initial.instances.map(instance => [
     instance.label, instance.creationSignature, instance.closedSignature,
@@ -80,6 +83,7 @@ test('PTR sync excludes older phases, resumes safely and orders reused fleet add
   fetched.length = 0;
   assert.equal(await sync.sync(profile), 1);
   assert.deepEqual(fetched, [failedClose.signature]);
+  assert.notStrictEqual(await sync.readActivity(profile), firstActivity);
   const final = sync.read(profile);
   assert.equal(final.failed, 1);
   assert.equal(final.instances[1].closedSignature, null);
