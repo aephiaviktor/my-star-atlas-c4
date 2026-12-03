@@ -63,8 +63,9 @@
         row(transactions, [
           formatTime(tx.time), tx.slot,
           unique(tx.events.map(event => event.creationSignature
-            ? `${event.label} · ${event.createdSlot}` : `${event.label} (unassigned)`)),
+            ? `${event.label} · ${event.createdSlot}` : event.label)),
           unique(tx.events.map(event => event.action)),
+          unique(tx.events.filter(event => event.actionRole).map(event => `${event.label} · ${event.actionRole}`)),
           tx.execution, explorer(tx.signature, tx.signature.slice(0, 12) + '…'),
         ]);
       }

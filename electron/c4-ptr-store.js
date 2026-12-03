@@ -6,7 +6,7 @@ class PtrStore {
     this.db.exec(`
       PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS fleet (
-        profile TEXT NOT NULL, address TEXT NOT NULL, cursor TEXT,
+        profile TEXT NOT NULL, address TEXT NOT NULL, cursor TEXT, label TEXT,
         PRIMARY KEY (profile, address)
       );
       CREATE TABLE IF NOT EXISTS chain_transaction (
@@ -18,6 +18,10 @@ class PtrStore {
       CREATE INDEX IF NOT EXISTS chain_transaction_slot ON chain_transaction(profile, slot);
       CREATE TABLE IF NOT EXISTS sync (profile TEXT PRIMARY KEY, checked_at TEXT NOT NULL);
     `);
+    const fleetColumns = this.db.prepare('PRAGMA table_info(fleet)').all();
+    if (!fleetColumns.some(column => column.name === 'label')) {
+      this.db.exec('ALTER TABLE fleet ADD COLUMN label TEXT');
+    }
   }
 
   write(callback) {
@@ -31,15 +35,18 @@ class PtrStore {
     }
   }
 
-  rememberFleets(profile, addresses) {
-    const insert = this.db.prepare('INSERT OR IGNORE INTO fleet (profile, address) VALUES (?, ?)');
+  rememberFleets(profile, fleets) {
+    const insert = this.db.prepare(`
+      INSERT INTO fleet (profile, address, label) VALUES (?, ?, ?)
+      ON CONFLICT (profile, address) DO UPDATE SET label = COALESCE(excluded.label, fleet.label)
+    `);
     this.write(() => {
-      for (const address of addresses) insert.run(profile, address);
+      for (const { address, label } of fleets) insert.run(profile, address, label ?? null);
     });
   }
 
   fleets(profile) {
-    return this.db.prepare('SELECT address, cursor FROM fleet WHERE profile = ? ORDER BY address').all(profile);
+    return this.db.prepare('SELECT address, cursor, label FROM fleet WHERE profile = ? ORDER BY address').all(profile);
   }
 
   history(profile, includePending = false) {

@@ -7,10 +7,10 @@ function scanningReport({ scans, checkedAt }, requestedFleet = '', now = Date.no
   for (const event of scans) {
     const time = Date.parse(event.time);
     if (!Number.isFinite(time) || time < cutoff || time > now) continue;
-    const value = JSON.stringify([event.fleetAddress, event.creationSignature]);
+    const value = JSON.stringify([event.fleetAddress, event.lifetimeId]);
     if (!fleets.has(value)) {
       fleets.set(value, {
-        value, label: event.label, createdSlot: event.createdSlot,
+        value, label: event.label, instanceSlot: event.createdSlot ?? event.observedFromSlot,
         total: 0, recoveries: 0, daily: new Map(),
       });
     }
@@ -42,8 +42,8 @@ function scanningReport({ scans, checkedAt }, requestedFleet = '', now = Date.no
     ok: true, scanActivity: true, checkedAt, days, selectedFleet,
     total: included.reduce((sum, fleet) => sum + fleet.total, 0),
     recoveries: included.reduce((sum, fleet) => sum + fleet.recoveries, 0),
-    fleets: [...fleets.values()].map(({ value, label, total, createdSlot }) => ({
-      value, label: labels.get(label) > 1 ? `${label} · ${createdSlot}` : label, total,
+    fleets: [...fleets.values()].map(({ value, label, total, instanceSlot }) => ({
+      value, label: labels.get(label) > 1 ? `${label} · ${instanceSlot}` : label, total,
     })).sort((a, b) => a.label.localeCompare(b.label)),
   };
 }

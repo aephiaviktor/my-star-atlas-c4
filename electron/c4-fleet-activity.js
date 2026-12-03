@@ -1,20 +1,39 @@
 const ROLE_BY_ACTION = new Map([
   ['StartMiningAsteroid', 'Mining'],
   ['StopMiningAsteroid', 'Mining'],
-  ['OpenScanSignal', 'Scanning'],
   ['Scan', 'Scanning'],
   ['DetectSignal', 'Scanning'],
   ['RecoverSignal', 'Scanning'],
   ['AttackFleet', 'Combat'],
   ['AttackStarbase', 'Combat'],
+  ['StartClaimStakesFleetTransfer', 'Maintenance'],
   ['ExitClaimStakesFleetTransfer', 'Maintenance'],
 ]);
 
 const CARGO_BREAKS = new Set([
-  'StartClaimStakesFleetTransfer', 'ForceExitClaimStakesFleetTransfer',
+  'ForceExitClaimStakesFleetTransfer',
   'RecoverClaimStakesFleetTransfer', 'TransferCargoWithinFleet', 'RetrieveLoot',
   'MineAsteroidToRespawn', 'DockedToRespawn', 'RespawnToDocked', 'PaidRespawnToDocked',
 ]);
+
+const ROLE_BY_ACTIVE_STATE = new Map([
+  ['mining', 'Mining'],
+  ['claimStakeTransfer', 'Maintenance'],
+]);
+
+function currentFleetRole(fleet, evidence) {
+  const activeRole = ROLE_BY_ACTIVE_STATE.get(fleet.activity);
+  const snapshotIsCurrent = !evidence || (
+    Number.isSafeInteger(fleet.observedSlot) && fleet.observedSlot >= evidence.slot
+  );
+  if (activeRole && snapshotIsCurrent && activeRole !== evidence?.role) {
+    return {
+      role: activeRole, source: 'fleet-state', action: fleet.activity,
+      slot: fleet.observedSlot, time: fleet.updatedAt,
+    };
+  }
+  return evidence ?? null;
+}
 
 function cargoDelivery(lots, event) {
   const starbase = event.accounts?.systemAndStarbasePlayerSystem;
@@ -44,24 +63,38 @@ function cargoDelivery(lots, event) {
 }
 
 // PTR history is ordered by finalized block, transaction and instruction.
-function projectFleetActivity(transactions) {
+function projectFleetActivity(transactions, { onRoleEvidence } = {}) {
   const roles = new Map();
-  const cargoByFleet = new Map();
+  const lifetimes = new Map();
   const changes = [];
   const scans = [];
   for (const tx of transactions) {
     if (tx.execution !== 'Success') continue;
     for (const event of tx.events) {
       const { action, fleetAddress, creationSignature } = event;
-      if (!fleetAddress || !creationSignature) continue;
-      if (action === 'CreateFleet' || action === 'DisbandFleet') {
+      if (!fleetAddress) continue;
+      if (action === 'DisbandFleet') {
         roles.delete(fleetAddress);
-        cargoByFleet.delete(fleetAddress);
+        lifetimes.delete(fleetAddress);
         continue;
       }
 
+      const previousLifetime = lifetimes.get(fleetAddress);
+      if (action === 'CreateFleet' || !previousLifetime || previousLifetime.creationSignature !== creationSignature) {
+        roles.delete(fleetAddress);
+        lifetimes.set(fleetAddress, {
+          creationSignature,
+          // A successful observed action remains evidence even if the import
+          // does not contain this fleet's creation. Never invent a creation.
+          lifetimeId: creationSignature ?? `observed:${tx.signature}:${event.instructionIndex ?? 0}:${event.innerIndex ?? 'outer'}`,
+          observedFromSlot: tx.slot,
+          cargo: new Map(),
+        });
+      }
+      if (action === 'CreateFleet') continue;
+      const { lifetimeId, observedFromSlot, cargo } = lifetimes.get(fleetAddress);
       const evidence = {
-        action, fleetAddress, creationSignature,
+        action, fleetAddress, creationSignature, lifetimeId, observedFromSlot,
         label: event.label || fleetAddress, createdSlot: event.createdSlot,
         signature: tx.signature, slot: tx.slot, time: tx.time,
         instructionIndex: event.instructionIndex, innerIndex: event.innerIndex,
@@ -71,19 +104,19 @@ function projectFleetActivity(transactions) {
 
       let role = ROLE_BY_ACTION.get(action);
       if (role || CARGO_BREAKS.has(action)) {
-        cargoByFleet.delete(fleetAddress);
+        cargo.clear();
       } else if (action === 'TransferCargoToFleet') {
-        if (!cargoByFleet.has(fleetAddress)) cargoByFleet.set(fleetAddress, new Map());
-        if (cargoDelivery(cargoByFleet.get(fleetAddress), event)) role = 'Cargo';
+        if (cargoDelivery(cargo, event)) role = 'Cargo';
       }
       if (!role) continue;
       const previous = roles.get(fleetAddress);
-      const observed = { ...evidence, role };
-      if (previous?.role !== role || previous.creationSignature !== creationSignature) changes.push(observed);
+      const observed = { ...evidence, role, source: 'transaction' };
+      if (previous?.role !== role) changes.push(observed);
       roles.set(fleetAddress, observed);
+      onRoleEvidence?.(tx, event, observed);
     }
   }
   return { roles, changes, scans };
 }
 
-module.exports = { projectFleetActivity };
+module.exports = { projectFleetActivity, currentFleetRole };

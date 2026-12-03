@@ -9,6 +9,8 @@ const COMMITMENT = 'finalized';
 const PTR_RPC_URL = 'https://testnet-rpc.z.ink';
 const FLEET_DISCRIMINATOR = getBase58Decoder().decode(sage.getFleetDiscriminatorBytes());
 const TRANSACTION_BATCH_SIZE = 10;
+// Fixed Fleet label after the discriminator, header, addresses and faction fields.
+const FLEET_LABEL_SLICE = { offset: 141, length: 64 };
 
 function preserveLargeIntegers(_key, value, context) {
   if (typeof value === 'number' && !Number.isSafeInteger(value) && /^-?\d+$/.test(context.source)) {
@@ -64,7 +66,7 @@ async function discoverFleets(rpc, profile) {
     {
       commitment: COMMITMENT,
       encoding: 'base64',
-      dataSlice: { offset: 0, length: 0 },
+      dataSlice: FLEET_LABEL_SLICE,
       filters: [
         { memcmp: { offset: 0, bytes: FLEET_DISCRIMINATOR } },
         { memcmp: { offset: 10, bytes: ZINK_PTR_GAME_ADDRESS } },
@@ -72,7 +74,14 @@ async function discoverFleets(rpc, profile) {
       ],
     },
   ]);
-  return accounts.map(account => address(account.pubkey));
+  return accounts.map(({ pubkey, account }) => {
+    const data = account?.data;
+    const bytes = data?.[1] === 'base64' ? Buffer.from(data[0], 'base64') : null;
+    const label = bytes?.length === FLEET_LABEL_SLICE.length
+      ? bytes.toString('utf8').split('\0', 1)[0].trim()
+      : '';
+    return { address: address(pubkey), label: label || null };
+  });
 }
 
 async function readNewSignatures(rpc, fleet) {
@@ -151,7 +160,7 @@ async function resolveBlockOrder(rpc, store, profile, includePending = false) {
 }
 
 function projectFleetHistory(store, profile) {
-  const fleetAddresses = new Set(store.fleets(profile).map(fleet => fleet.address));
+  const fleetLabels = new Map(store.fleets(profile).map(fleet => [fleet.address, fleet.label]));
   const active = new Map();
   const instances = [];
   const transactions = [];
@@ -161,7 +170,7 @@ function projectFleetHistory(store, profile) {
       a.instructionIndex - b.instructionIndex || (a.innerIndex ?? -1) - (b.innerIndex ?? -1));
     for (const event of instructions) {
       const fleet = event.fleetAddress;
-      if (!fleetAddresses.has(fleet)) continue;
+      if (!fleetLabels.has(fleet)) continue;
       if (decoded.execution === 'Success' && event.action === 'CreateFleet') {
         const instance = {
           address: fleet, label: event.parameters.fleetLabel, creationSignature: signature,
@@ -173,7 +182,7 @@ function projectFleetHistory(store, profile) {
       }
       const instance = active.get(fleet);
       events.push({
-        ...event, address: fleet, label: instance?.label ?? fleet,
+        ...event, address: fleet, label: instance?.label ?? fleetLabels.get(fleet) ?? fleet,
         creationSignature: instance?.creationSignature ?? null, createdSlot: instance?.createdSlot ?? null,
       });
       if (decoded.execution === 'Success' && event.action === 'DisbandFleet' && instance) {
@@ -185,18 +194,28 @@ function projectFleetHistory(store, profile) {
     }
     transactions.push({ signature, slot, time: decoded.time, execution: decoded.execution, events });
   }
-  return { instances, transactions, fleetCount: fleetAddresses.size };
+  return { instances, transactions, fleetCount: fleetLabels.size };
 }
 
 function snapshot(store, profile, recentLimit) {
   const { instances, transactions, fleetCount } = projectFleetHistory(store, profile);
+  const recent = transactions.slice(-recentLimit);
+  const recentSet = new Set(recent);
+  const rolesByEvent = new Map();
+  projectFleetActivity(transactions, {
+    onRoleEvidence(tx, event, evidence) {
+      if (recentSet.has(tx)) rolesByEvent.set(event, evidence.role);
+    },
+  });
   return {
     startSlot: PTR_START_SLOT, profile, checkedAt: store.checkedAt(profile),
     fleetCount, transactionCount: transactions.length, instances,
     failed: transactions.filter(tx => tx.execution === 'Failed').length,
-    recent: transactions.slice(-recentLimit).reverse().map(tx => ({
-      ...tx, events: tx.events.map(({ address, label, action, creationSignature, createdSlot }) =>
-        ({ address, label, action, creationSignature, createdSlot })),
+    recent: recent.reverse().map(tx => ({
+      ...tx, events: tx.events.map(event => {
+        const { address, label, action, creationSignature, createdSlot } = event;
+        return { address, label, action, creationSignature, createdSlot, actionRole: rolesByEvent.get(event) ?? null };
+      }),
     })),
   };
 }

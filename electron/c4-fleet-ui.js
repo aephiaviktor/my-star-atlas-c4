@@ -25,7 +25,13 @@ function renderC4FleetRows(fleets, emptyMessage) {
   else if (key === 'role') {
    cell = createTextCell(fleet.role ?? 'Unclassified');
    const evidence = fleet.roleEvidence;
-   cell.title = evidence ? `${evidence.action} · slot ${evidence.slot} · ${evidence.signature}` : 'No qualifying action in the imported fleet history';
+   if (evidence?.source === 'fleet-state') {
+    cell.title = `Finalized fleet state: ${evidence.action}` + (evidence.slot == null ? '' : ` · slot ${evidence.slot}`);
+   } else if (evidence) {
+    cell.title = `${evidence.action} · slot ${evidence.slot} · ${evidence.signature}`;
+   } else {
+    cell.title = 'No confirmed role in the imported history or active fleet state';
+   }
   }
   else if(key==='ships'){
    if(fleet.shipsError)cell=createTextCell(fleet.shipsError);

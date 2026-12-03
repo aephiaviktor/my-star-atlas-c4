@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { projectFleetActivity } = require('../electron/c4-fleet-activity');
+const { projectFleetActivity, currentFleetRole } = require('../electron/c4-fleet-activity');
 const { scanningReport } = require('../electron/c4-scanning-report');
 
 const time = '2026-12-03T17:00:00.000Z';
@@ -36,11 +36,50 @@ test('only successful role evidence changes the active fleet and failed attacks 
   ]);
   const result = projectFleetActivity(rows);
   assert.deepEqual(result.changes.map(event => [event.role, event.action]), [
-    ['Scanning', 'OpenScanSignal'], ['Mining', 'StartMiningAsteroid'],
-    ['Maintenance', 'ExitClaimStakesFleetTransfer'], ['Combat', 'AttackFleet'],
+    ['Scanning', 'DetectSignal'], ['Mining', 'StartMiningAsteroid'],
+    ['Maintenance', 'StartClaimStakesFleetTransfer'], ['Combat', 'AttackFleet'],
   ]);
   assert.deepEqual(result.scans.map(event => event.kind), ['attempt', 'recovery']);
   assert.equal(result.roles.get('fleet').signature, 'tx-11');
+});
+
+test('confirmed actions without an imported creation record remain historically separate', () => {
+  const missingCreation = { creationSignature: null, createdSlot: null };
+  const rows = transactions([
+    activity('DetectSignal', missingCreation),
+    activity('WarpToCoordinate', missingCreation),
+    activity('StartMiningAsteroid', missingCreation),
+    activity('DisbandFleet', missingCreation),
+    activity('DetectSignal', missingCreation),
+    activity('StartMiningAsteroid', missingCreation),
+  ]);
+  const actionRoles = [];
+  const result = projectFleetActivity(rows, {
+    onRoleEvidence(tx, _event, evidence) { actionRoles.push([tx.signature, evidence.role]); },
+  });
+  assert.deepEqual(actionRoles, [
+    ['tx-0', 'Scanning'], ['tx-2', 'Mining'], ['tx-4', 'Scanning'], ['tx-5', 'Mining'],
+  ]);
+  assert.equal(result.roles.get('fleet').role, 'Mining');
+  assert.deepEqual(result.scans.map(event => event.creationSignature), [null, null]);
+  assert.notEqual(result.scans[0].lifetimeId, result.scans[1].lifetimeId);
+  const report = scanningReport({ scans: result.scans, checkedAt: time }, '', Date.parse(time));
+  assert.deepEqual(report.fleets.map(fleet => fleet.label), ['SF-01 · 101', 'SF-01 · 105']);
+  assert.equal(report.total, 2);
+});
+
+test('current fleet state is independent of historical roles and does not override newer transactions', () => {
+  const result = projectFleetActivity(transactions([activity('DetectSignal')]));
+  const scanning = result.roles.get('fleet');
+  const live = { activity: 'mining', observedSlot: 102, updatedAt: time };
+  const current = currentFleetRole(live, scanning);
+  assert.equal(current.role, 'Mining');
+  assert.equal(current.source, 'fleet-state');
+  assert.equal(scanning.role, 'Scanning');
+  assert.strictEqual(currentFleetRole({ ...live, observedSlot: 100 }, scanning), scanning);
+  assert.equal(currentFleetRole(live, null).role, 'Mining');
+  assert.equal(currentFleetRole({ activity: 'claimStakeTransfer' }, null).role, 'Maintenance');
+  assert.equal(currentFleetRole({ activity: 'subwarp' }, null), null);
 });
 
 test('Cargo requires a matched cross-starbase load and delivery within an activity', () => {

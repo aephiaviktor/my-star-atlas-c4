@@ -51,8 +51,13 @@ test('PTR sync excludes older phases, resumes safely and orders reused fleet add
   const fetched = [];
   let failFetch = false;
   const rpc = {
-    async call(method) {
-      if (method === 'getProgramAccounts') return [{ pubkey: fleet }];
+    async call(method, params) {
+      if (method === 'getProgramAccounts') {
+        assert.deepEqual(params[1].dataSlice, { offset: 141, length: 64 });
+        const label = Buffer.alloc(64);
+        label.write('MF-01');
+        return [{ pubkey: fleet, account: { data: [label.toString('base64'), 'base64'] } }];
+      }
       if (method === 'getSignaturesForAddress') return history;
       assert.equal(method, 'getBlock');
       return { signatures: [closed.signature, recreated.signature] };
@@ -66,6 +71,7 @@ test('PTR sync excludes older phases, resumes safely and orders reused fleet add
   const sync = createPtrSync(store, { rpc });
   assert.equal(await sync.sync(profile), 3);
   assert.ok(!fetched.includes(old.signature));
+  assert.equal(store.fleets(profile)[0].label, 'MF-01');
   const firstActivity = await sync.readActivity(profile);
   assert.equal(firstActivity.roles.size, 0);
   assert.strictEqual(await sync.readActivity(profile), firstActivity);

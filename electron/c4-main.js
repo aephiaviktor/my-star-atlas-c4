@@ -72,6 +72,7 @@ if (!app.requestSingleInstanceLock()) {
     });
     const { DatabaseSync } = require('node:sqlite');
     const { createFleetHistory } = require('./c4-fleet-history');
+    const { currentFleetRole } = require('./c4-fleet-activity');
     const { loadFleets } = require('./c4-fleets');
     const snapshots = new DatabaseSync(path.join(app.getPath('userData'), 'fleet-snapshots.sqlite'));
     const fleetHistory = createFleetHistory(snapshots);
@@ -111,7 +112,7 @@ if (!app.requestSingleInstanceLock()) {
       return {
         ...result, roleWarning: activity.warning, rolesCheckedAt: activity.checkedAt,
         fleets: result.fleets.map(fleet => {
-          const roleEvidence = activity.roles?.get(fleet.key) ?? null;
+          const roleEvidence = currentFleetRole(fleet, activity.roles?.get(fleet.key));
           return { ...fleet, role: roleEvidence?.role ?? 'Unclassified', roleEvidence };
         }),
       };
