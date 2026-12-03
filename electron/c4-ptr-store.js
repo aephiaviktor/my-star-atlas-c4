@@ -25,6 +25,15 @@ class PtrStore {
         profile TEXT NOT NULL, recovery_id TEXT NOT NULL, cargo_id INTEGER NOT NULL, quantity TEXT NOT NULL,
         PRIMARY KEY (profile, recovery_id)
       );
+      CREATE TABLE IF NOT EXISTS scan_history (
+        profile TEXT NOT NULL, signature TEXT NOT NULL, slot INTEGER NOT NULL,
+        block_index INTEGER, decoded TEXT NOT NULL,
+        PRIMARY KEY (profile, signature)
+      );
+      CREATE TABLE IF NOT EXISTS scan_sync (
+        profile TEXT NOT NULL, signal TEXT NOT NULL, state TEXT NOT NULL,
+        PRIMARY KEY (profile, signal)
+      );
     `);
     const fleetColumns = this.db.prepare('PRAGMA table_info(fleet)').all();
     if (!fleetColumns.some(column => column.name === 'label')) {
@@ -85,8 +94,12 @@ class PtrStore {
     const update = this.db.prepare(`
       UPDATE chain_transaction SET block_index = ? WHERE profile = ? AND slot = ? AND signature = ?
     `);
+    const updateScan = this.db.prepare('UPDATE scan_history SET block_index = ? WHERE profile = ? AND slot = ? AND signature = ?');
     this.write(() => {
-      signatures.forEach((signature, index) => update.run(index, profile, slot, signature));
+      signatures.forEach((signature, index) => {
+        update.run(index, profile, slot, signature);
+        updateScan.run(index, profile, slot, signature);
+      });
     });
   }
 
@@ -127,6 +140,24 @@ class PtrStore {
     const insert = this.db.prepare('INSERT OR IGNORE INTO scan_receipt VALUES (?, ?, ?, ?)');
     this.write(() => {
       for (const [id, { cargoId, quantity }] of receipts) insert.run(profile, id, cargoId, quantity);
+    });
+  }
+
+  scanSyncStates(profile) {
+    return new Map(this.db.prepare('SELECT signal, state FROM scan_sync WHERE profile = ?').all(profile)
+      .map(row => [row.signal, JSON.parse(row.state)]));
+  }
+
+  scanHistory(profile) {
+    return this.db.prepare('SELECT signature, slot, block_index, decoded FROM scan_history WHERE profile = ?').all(profile)
+      .map(row => ({ ...row, decoded: JSON.parse(row.decoded) }));
+  }
+
+  saveScanPage(profile, signal, state, records) {
+    const insert = this.db.prepare('INSERT OR IGNORE INTO scan_history VALUES (?, ?, ?, NULL, ?)');
+    this.write(() => {
+      for (const { signature, slot, decoded } of records) insert.run(profile, signature, slot, JSON.stringify(decoded));
+      this.db.prepare('INSERT OR REPLACE INTO scan_sync VALUES (?, ?, ?)').run(profile, signal, JSON.stringify(state));
     });
   }
 

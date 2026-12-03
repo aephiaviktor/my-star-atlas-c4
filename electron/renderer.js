@@ -3497,6 +3497,7 @@ async function refreshConsScanning({
     const isCurrent = () => currentSection === 'production' && currentSubtab === 'consumption'
       && currentConsumptionSubtab === 'scanning'
       && requestGuard.isCurrent(request, getRefreshContext({ fleetFilter: selectedConsScanningFleet, period: consScanningPeriod.value }));
+    setText(consScanningFilterNote, 'Loading on-chain scan history…');
     try {
       const result = await api.getDailyConsumptionScanning({ faction: context.faction, fleetFilter, force, period: context.period });
       if (!isCurrent()) return;
@@ -5226,6 +5227,7 @@ async function refreshDailySdu({ force = false } = {}) {
     const context = getRefreshContext({ fleetFilter: selectedScanningFleet, period: scanningPeriod.value });
     const request = requestGuard.begin('scanning:daily', context);
     const isCurrent = () => requestGuard.isCurrent(request, getRefreshContext({ fleetFilter: selectedScanningFleet, period: scanningPeriod.value }));
+    setText(scanningFleetNote, 'Loading on-chain scan history…');
     try {
       const result = await api.getDailySdu({ faction: context.faction, fleetFilter: context.fleetFilter, force, period: context.period });
       if (!isCurrent()) return;

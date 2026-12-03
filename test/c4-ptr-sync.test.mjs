@@ -190,3 +190,62 @@ test('verified scan loot survives a cleared on-chain receipt and rejects reused 
     store.close();
   }
 });
+
+test('scan history discovers scanner accounts and backfills without advancing the Transactions archive', async t => {
+  const { createScanningSync } = await import('../electron/c4-scanning-sync.mjs');
+  const store = new PtrStore(':memory:');
+  t.after(() => store.close());
+  const scanner = key(8);
+  const offlineScanner = key(9);
+  const signal = key(10);
+  const offlineSignal = key(11);
+  const cutoff = Math.floor(Date.now() / 1000);
+  const archiveTime = new Date(cutoff * 1000 - 86_400_000).toISOString();
+  store.rememberFleets(profile, [{ address: fleet, label: 'MF-01' }]);
+  store.finish(profile, new Map([[fleet, 'unreachable-cursor']]), archiveTime);
+
+  const history = Array.from({ length: 60 }, (_, i) => ({
+    signature: 'scan-' + i, slot: PTR_START_SLOT + 100 - i, blockTime: cutoff - i * 60, err: null,
+  }));
+  const addresses = [scanner, offlineScanner];
+  const requested = [];
+  const rpc = {
+    async call(method, [account, params]) {
+      if (method === 'getProgramAccounts') return [signal, offlineSignal].map((pubkey, i) => ({
+        pubkey, account: { data: [Buffer.alloc(32, i + 8).toString('base64'), 'base64'] },
+      }));
+      assert.equal(method, 'getSignaturesForAddress');
+      if (account === offlineSignal) throw Error('A different scanner is unavailable');
+      assert.equal(account, signal);
+      requested.push(params);
+      const start = params.before ? history.findIndex(row => row.signature === params.before) + 1 : 0;
+      return history.slice(start, start + params.limit);
+    },
+    async transactions(signatures) { return signatures; },
+  };
+  const makeSync = () => createScanningSync(store, {
+    rpc, commitment: 'finalized', startSlot: PTR_START_SLOT, batchSize: 10,
+    async discoverFleets() { return addresses.map((address, i) => ({ address, label: 'SF-0' + (i + 1) })); },
+    async decodeEvidence(row) {
+      return { ...row, decoded: { execution: 'Success', events: [{
+        action: 'DetectSignal', fleetAddress: scanner, accounts: { scanSignal: signal }, instructionIndex: 0,
+      }] } };
+    },
+  });
+  const first = await makeSync()(profile);
+  const pageSize = requested[0].limit;
+  assert.equal(first.failures, 1);
+  assert.equal(store.scanHistory(profile).length, pageSize);
+  assert.equal(first.states.get(signal).olderBefore, history[pageSize - 1].signature);
+  assert.equal(store.fleets(profile).find(row => row.address === scanner).label, 'SF-01');
+
+  history.unshift({ signature: 'new-scan', slot: PTR_START_SLOT + 101, blockTime: cutoff, err: null });
+  const second = await makeSync()(profile, { force: true });
+  assert.equal(second.failures, 1);
+  assert.equal(second.states.get(signal).head, 'new-scan');
+  assert.equal(second.states.get(signal).olderBefore, null);
+  assert.equal(store.scanHistory(profile).length, history.length);
+  assert.deepEqual(store.history(profile), []);
+  assert.equal(store.checkedAt(profile), archiveTime);
+  assert.equal(store.fleets(profile).find(row => row.address === fleet).cursor, 'unreachable-cursor');
+});

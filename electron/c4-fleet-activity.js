@@ -193,4 +193,4 @@ function projectFleetActivity(transactions, { onRoleEvidence } = {}) {
   return { roles, changes, scans };
 }
 
-module.exports = { projectFleetActivity, currentFleetRole };
+module.exports = { projectFleetActivity, currentFleetRole, SCAN_ACTIONS };

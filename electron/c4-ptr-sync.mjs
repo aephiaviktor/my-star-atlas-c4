@@ -5,6 +5,7 @@ import { decodeRecord } from './c4-decoder.mjs';
 import { projectFleetActivity } from './c4-fleet-activity.js';
 import { createRecentFleetRoles } from './c4-recent-fleet-roles.mjs';
 import { createScanReceiptReader } from './c4-scanning-receipts.mjs';
+import { createScanningSync } from './c4-scanning-sync.mjs';
 
 export const PTR_START_SLOT = 69_275_841;
 const COMMITMENT = 'finalized';
@@ -141,9 +142,9 @@ function sharesFleet(rows) {
   return false;
 }
 
-async function resolveBlockOrder(rpc, store, profile, includePending = false) {
+async function resolveBlockOrder(rpc, store, profile, includePending = false, history = store.history(profile, includePending)) {
   const slots = new Map();
-  for (const tx of store.history(profile, includePending)) {
+  for (const tx of history) {
     if (!slots.has(tx.slot)) slots.set(tx.slot, []);
     slots.get(tx.slot).push(tx);
   }
@@ -158,15 +159,17 @@ async function resolveBlockOrder(rpc, store, profile, includePending = false) {
       throw Error(`Unable to verify transaction order in slot ${slot}`);
     }
     store.saveBlockOrder(profile, slot, order);
+    const positions = new Map(order.map((signature, index) => [signature, index]));
+    for (const row of rows) row.block_index = positions.get(row.signature);
   }
 }
 
-function projectFleetHistory(store, profile) {
+function projectFleetHistory(store, profile, history = store.history(profile)) {
   const fleetLabels = new Map(store.fleets(profile).map(fleet => [fleet.address, fleet.label]));
   const active = new Map();
   const instances = [];
   const transactions = [];
-  for (const { signature, slot, decoded } of store.history(profile)) {
+  for (const { signature, slot, decoded } of history) {
     const events = [];
     const instructions = decoded.events.slice().sort((a, b) =>
       a.instructionIndex - b.instructionIndex || (a.innerIndex ?? -1) - (b.innerIndex ?? -1));
@@ -232,7 +235,11 @@ function snapshot(store, profile, recentLimit) {
 export function createPtrSync(store, { rpc = createPtrRpc() } = {}) {
   const pending = new Map();
   const activityByProfile = new Map();
+  const scanActivityByProfile = new Map();
   const readScanReceipts = createScanReceiptReader(store, rpc);
+  const syncScanning = createScanningSync(store, {
+    rpc, decodeEvidence, discoverFleets, commitment: COMMITMENT, startSlot: PTR_START_SLOT, batchSize: TRANSACTION_BATCH_SIZE,
+  });
   const recentFleetRoles = createRecentFleetRoles(store, {
     rpc, decodeEvidence, commitment: COMMITMENT, startSlot: PTR_START_SLOT, batchSize: TRANSACTION_BATCH_SIZE,
   });
@@ -280,6 +287,27 @@ export function createPtrSync(store, { rpc = createPtrRpc() } = {}) {
         });
       }
       return activityByProfile.get(owner);
+    },
+    async readScanningActivity(profile, options) {
+      const owner = address(profile);
+      const scanSync = await syncScanning(owner, options);
+      const archivedAt = store.checkedAt(owner);
+      const cached = scanActivityByProfile.get(owner);
+      if (cached?.scanSync === scanSync && cached.archivedAt === archivedAt) return cached;
+      const bySignature = new Map(store.scanHistory(owner).map(row => [row.signature, row]));
+      for (const row of store.history(owner)) {
+        row.block_index ??= bySignature.get(row.signature)?.block_index ?? null;
+        bySignature.set(row.signature, row);
+      }
+      const history = [...bySignature.values()];
+      await resolveBlockOrder(rpc, store, owner, false, history);
+      history.sort((a, b) => a.slot - b.slot || (a.block_index ?? 0) - (b.block_index ?? 0));
+      const { transactions } = projectFleetHistory(store, owner, history);
+      const checkedAt = [archivedAt, scanSync.checkedAt, ...[...scanSync.states.values()].map(state => state.checkedAt)]
+        .filter(Boolean).sort().at(-1);
+      const result = { scans: projectFleetActivity(transactions).scans, checkedAt, scanSync, archivedAt };
+      scanActivityByProfile.set(owner, result);
+      return result;
     },
     readScanReceipts,
     recentFleetRoles(profile, fleets, archivedRoles, { refresh = false, force = false } = {}) {

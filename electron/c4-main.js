@@ -97,15 +97,6 @@ if (!app.requestSingleInstanceLock()) {
       const selected = ['MUD', 'ONI', 'USTUR'].includes(faction) ? faction : saved.faction;
       return { faction: selected, profile: saved.playerProfiles?.[selected] };
     }
-    async function readActivity(profile, force) {
-      const ptr = await getPtrSync();
-      let warning;
-      if (force) {
-        try { await ptr.sync(profile); }
-        catch (error) { warning = `Transaction sync interrupted. ${error.message}`; }
-      }
-      return { ...await ptr.readActivity(profile), warning };
-    }
     handle('fleet:list', async (options = {}) => {
       const { faction, profile } = profileFor(await settings.get(), options.faction);
       if (!profile) return { ok: false, error: 'Configure a C4 player profile' };
@@ -188,15 +179,24 @@ if (!app.requestSingleInstanceLock()) {
       const { profile } = profileFor(await settings.get(), options.faction);
       if (!profile) return { ok: false, error: 'Configure a C4 player profile' };
       try {
-        const activity = await readActivity(profile, options.force === true);
+        const ptr = await getPtrSync();
+        const activity = await ptr.readScanningActivity(profile, { force: options.force === true });
+        let receipts, resources;
         if (includeLoot) {
-          const ptr = await getPtrSync();
-          activity.receipts = await ptr.readScanReceipts(profile, activity.scans);
-          if (activity.receipts.size) {
-            activity.resources = await getReferenceData().then(references => references.loadResources()).catch(() => ({}));
+          receipts = await ptr.readScanReceipts(profile, activity.scans);
+          if (receipts.size) {
+            resources = await getReferenceData().then(references => references.loadResources()).catch(() => ({}));
           }
         }
-        return { ...scanningReport(activity, options.fleetFilter, Date.now(), options.period), warning: activity.warning };
+        const now = Date.now();
+        const report = scanningReport({ ...activity, receipts, resources }, options.fleetFilter, now, options.period);
+        const cutoff = (Math.floor(now / 86_400_000) - report.period + 1) * 86_400_000;
+        const coverage = [...activity.scanSync.states.values()];
+        const incomplete = coverage.some(state => state.newerBefore ||
+          (state.olderBefore && (state.oldestAt == null || state.oldestAt > cutoff)));
+        const warning = activity.scanSync.failures ? 'Scan history refresh was incomplete. Showing imported activity.'
+          : incomplete ? 'Showing partial scan history. Refresh data to load earlier scans.' : null;
+        return { ...report, warning };
       } catch (error) {
         return { ok: false, error: error.message };
       }
