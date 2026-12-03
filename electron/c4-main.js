@@ -49,6 +49,11 @@ if (!app.requestSingleInstanceLock()) {
       }).catch(error => { ptrSyncPromise = undefined; throw error; });
       return ptrSyncPromise;
     }
+    function getReferenceData() {
+      referencePromise ??= import('./c4-mining-geography.mjs').then(module => module.createMiningReferenceData())
+        .catch(error => { referencePromise = undefined; throw error; });
+      return referencePromise;
+    }
     handle('c4:ptr-transactions', async (sync = false) => {
       const saved = await settings.get();
       const profile = saved.playerProfiles?.[saved.faction];
@@ -166,9 +171,7 @@ if (!app.requestSingleInstanceLock()) {
             catch (error) { syncWarning = 'Sync interrupted. ' + error.message; }
           }
           const history = await ptrSync.readHistory(profile);
-          referencePromise ??= import('./c4-mining-geography.mjs').then(module => module.createMiningReferenceData())
-            .catch(error => { referencePromise = undefined; throw error; });
-          const references = await referencePromise;
+          const references = await getReferenceData();
           const report = await require('./c4-mining-report').miningReport(history, kind, references, {
             findFleetComposition: entry => fleetHistory.findBeforeTransfer(faction, profile, entry),
           });
@@ -181,18 +184,25 @@ if (!app.requestSingleInstanceLock()) {
       });
     }
     const { scanningReport } = require('./c4-scanning-report');
-    async function readScanning(options) {
+    async function readScanning(options, includeLoot) {
       const { profile } = profileFor(await settings.get(), options.faction);
       if (!profile) return { ok: false, error: 'Configure a C4 player profile' };
       try {
         const activity = await readActivity(profile, options.force === true);
-        return { ...scanningReport(activity, options.fleetFilter), warning: activity.warning };
+        if (includeLoot) {
+          const ptr = await getPtrSync();
+          activity.receipts = await ptr.readScanReceipts(profile, activity.scans);
+          if (activity.receipts.size) {
+            activity.resources = await getReferenceData().then(references => references.loadResources()).catch(() => ({}));
+          }
+        }
+        return { ...scanningReport(activity, options.fleetFilter, Date.now(), options.period), warning: activity.warning };
       } catch (error) {
         return { ok: false, error: error.message };
       }
     }
-    handle('sdu:daily', (options = {}) => readScanning(options));
-    handle('consumption:scanning', (options = {}) => readScanning(options));
+    handle('sdu:daily', (options = {}) => readScanning(options, true));
+    handle('consumption:scanning', (options = {}) => readScanning(options, false));
     const empty = () => ({ ok: true, rows: [], fleets: [], resources: [], days: [], events: [], trades: [], rawTransactions: [], checkedAt: new Date().toISOString() });
     for (const name of ['earnings:snapshot', 'earnings:cargo-allocation', 'marketplace:snapshot', 'marketplace:sync', 'sdu:consumption', 'crafting:daily', 'production:daily', 'consumption:crafting', 'consumption:upgrading', 'consumption:cargo', 'consumption:total', 'pcr:daily', 'inventory:daily', 'optimization:scanning', 'optimization:upgrading', 'telemetry:rpc-usage-day']) handle(name, empty);
     handle('rpc-limiter:send-settings', () => ({ ok: false, error: 'Not connected in the empty C4 shell' }));

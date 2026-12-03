@@ -16,6 +16,75 @@ const CARGO_BREAKS = new Set([
   'MineAsteroidToRespawn', 'DockedToRespawn', 'RespawnToDocked', 'PaidRespawnToDocked',
 ]);
 
+const CONTACT_ACTIONS = new Set(['RecoverSignal', 'AbandonSignal', 'ExpireSignal']);
+const SCAN_ACTIONS = new Set([
+  'Scan', 'OpenScanSignal', 'DetectSignal', 'ResolveSignal', 'RecoverSignal', 'AbandonSignal',
+  'ExpireSignal', 'ForfeitScanSignalEntropy', 'AcknowledgeScanResult', 'CloseScanSignal',
+  'RefreshScanSignalWitnesses',
+]);
+
+function scanSequence(event) {
+  const sequence = event.parameters?.expectedSequence;
+  return /^\d+$/.test(sequence ?? '') ? BigInt(sequence) : null;
+}
+
+function recordScan(scans, lifetime, event, evidence) {
+  const { action } = event;
+  const signal = event.accounts?.scanSignal;
+  const sequence = scanSequence(event);
+  if (action === 'Scan' || action === 'DetectSignal') {
+    const attempt = { ...evidence, kind: 'attempt', completed: action === 'Scan', outcome: null };
+    scans.push(attempt);
+    lifetime.scan = signal && sequence !== null ? { signal, sequence, attempt } : null;
+    return;
+  }
+  const scan = lifetime.scan;
+  const offset = scan && scan.signal === signal && sequence !== null ? sequence - scan.sequence : null;
+  if (offset === 1n && action === 'ResolveSignal') scan.attempt.completed = true;
+  if ((offset === 1n && action === 'ForfeitScanSignalEntropy') ||
+      (offset === 2n && action === 'AcknowledgeScanResult' && scan.attempt.completed)) {
+    scan.attempt.completed = true;
+    scan.attempt.outcome = 'miss';
+  }
+  if (offset === 2n && CONTACT_ACTIONS.has(action)) {
+    scan.attempt.completed = true;
+    scan.attempt.outcome = 'hit';
+  }
+  if (action === 'RecoverSignal') {
+    const recovery = {
+      ...evidence, kind: 'recovery', id: `${evidence.signature}:${evidence.instructionIndex}:${evidence.innerIndex ?? 'outer'}`,
+      receipt: offset === 2n ? { signal, sequence: String(sequence + 1n), attemptSlot: scan.attempt.slot } : null,
+    };
+    scans.push(recovery);
+    if (recovery.receipt) scan.recovery = recovery;
+  }
+  if (offset === 3n && action === 'AcknowledgeScanResult' && scan.recovery) scan.recovery.receiptCleared = true;
+  if (action === 'AcknowledgeScanResult' || action === 'OpenScanSignal' || action === 'CloseScanSignal') {
+    lifetime.scan = null;
+  }
+}
+
+function recordScanTransaction(scans, lifetimes, tx) {
+  const byFleet = new Map();
+  for (const event of tx.events) {
+    if (event.fleetAddress && SCAN_ACTIONS.has(event.action)) byFleet.set(event.fleetAddress, event);
+  }
+  if (!byFleet.size) return;
+  for (const [fleetAddress, event] of byFleet) {
+    const lifetime = lifetimes.get(fleetAddress);
+    const evidence = {
+      fleetAddress, label: event.label || fleetAddress, createdSlot: event.createdSlot,
+      lifetimeId: lifetime?.lifetimeId ?? event.creationSignature ?? `failed:${fleetAddress}`,
+      observedFromSlot: lifetime?.observedFromSlot ?? tx.slot, time: tx.time,
+    };
+    if (tx.execution === 'Failed') scans.push({ ...evidence, kind: 'failure' });
+    if (byFleet.size === 1 && /^\d+$/.test(tx.feeRaw ?? '') && tx.scanFeeEligible !== false &&
+        tx.events.every(item => SCAN_ACTIONS.has(item.action) && item.fleetAddress === fleetAddress)) {
+      scans.push({ ...evidence, kind: 'fee', quantity: tx.feeRaw });
+    }
+  }
+}
+
 const ROLE_BY_ACTIVE_STATE = new Map([
   ['mining', 'Mining'],
   ['claimStakeTransfer', 'Maintenance'],
@@ -69,6 +138,10 @@ function projectFleetActivity(transactions, { onRoleEvidence } = {}) {
   const changes = [];
   const scans = [];
   for (const tx of transactions) {
+    if (tx.execution === 'Failed') {
+      recordScanTransaction(scans, lifetimes, tx);
+      continue;
+    }
     if (tx.execution !== 'Success') continue;
     for (const event of tx.events) {
       const { action, fleetAddress, creationSignature } = event;
@@ -92,15 +165,15 @@ function projectFleetActivity(transactions, { onRoleEvidence } = {}) {
         });
       }
       if (action === 'CreateFleet') continue;
-      const { lifetimeId, observedFromSlot, cargo } = lifetimes.get(fleetAddress);
+      const lifetime = lifetimes.get(fleetAddress);
+      const { lifetimeId, observedFromSlot, cargo } = lifetime;
       const evidence = {
         action, fleetAddress, creationSignature, lifetimeId, observedFromSlot,
         label: event.label || fleetAddress, createdSlot: event.createdSlot,
         signature: tx.signature, slot: tx.slot, time: tx.time,
         instructionIndex: event.instructionIndex, innerIndex: event.innerIndex,
       };
-      if (action === 'Scan' || action === 'DetectSignal') scans.push({ ...evidence, kind: 'attempt' });
-      if (action === 'RecoverSignal') scans.push({ ...evidence, kind: 'recovery' });
+      if (SCAN_ACTIONS.has(action)) recordScan(scans, lifetime, event, evidence);
 
       let role = ROLE_BY_ACTION.get(action);
       if (role || CARGO_BREAKS.has(action)) {
@@ -115,6 +188,7 @@ function projectFleetActivity(transactions, { onRoleEvidence } = {}) {
       roles.set(fleetAddress, observed);
       onRoleEvidence?.(tx, event, observed);
     }
+    recordScanTransaction(scans, lifetimes, tx);
   }
   return { roles, changes, scans };
 }

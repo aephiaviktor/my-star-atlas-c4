@@ -4,6 +4,7 @@ import { ZINK_PTR_GAME_ADDRESS, ZINK_PTR_PROGRAM_ADDRESSES } from '@aephia/atlas
 import { decodeRecord } from './c4-decoder.mjs';
 import { projectFleetActivity } from './c4-fleet-activity.js';
 import { createRecentFleetRoles } from './c4-recent-fleet-roles.mjs';
+import { createScanReceiptReader } from './c4-scanning-receipts.mjs';
 
 export const PTR_START_SLOT = 69_275_841;
 const COMMITMENT = 'finalized';
@@ -193,7 +194,14 @@ function projectFleetHistory(store, profile) {
         active.delete(fleet);
       }
     }
-    transactions.push({ signature, slot, time: decoded.time, execution: decoded.execution, events });
+    const scanFeeEligible = instructions.every(event => event.fleetAddress
+      ? fleetLabels.has(event.fleetAddress)
+      : event.program === 'ComputeBudget111111111111111111111111111111' ||
+        (event.action === 'DrainSolVault' && event.innerIndex != null));
+    transactions.push({
+      signature, slot, time: decoded.time, execution: decoded.execution, events,
+      feeRaw: decoded.feeRaw, scanFeeEligible,
+    });
   }
   return { instances, transactions, fleetCount: fleetLabels.size };
 }
@@ -224,6 +232,7 @@ function snapshot(store, profile, recentLimit) {
 export function createPtrSync(store, { rpc = createPtrRpc() } = {}) {
   const pending = new Map();
   const activityByProfile = new Map();
+  const readScanReceipts = createScanReceiptReader(store, rpc);
   const recentFleetRoles = createRecentFleetRoles(store, {
     rpc, decodeEvidence, commitment: COMMITMENT, startSlot: PTR_START_SLOT, batchSize: TRANSACTION_BATCH_SIZE,
   });
@@ -272,6 +281,7 @@ export function createPtrSync(store, { rpc = createPtrRpc() } = {}) {
       }
       return activityByProfile.get(owner);
     },
+    readScanReceipts,
     recentFleetRoles(profile, fleets, archivedRoles, { refresh = false, force = false } = {}) {
       const owner = address(profile);
       return refresh || force

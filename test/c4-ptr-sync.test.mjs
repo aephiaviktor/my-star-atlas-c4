@@ -152,3 +152,41 @@ test('recent roles refresh despite a stale archive and retain evidence when anot
   assert.deepEqual(requested, ['scan','recreated']);
   assert.equal(store.checkedAt(profile), oldSync);
 });
+
+test('verified scan loot survives a cleared on-chain receipt and rejects reused signal sequences', async () => {
+  const { createScanReceiptReader, decodeScanReceipt } = await import('../electron/c4-scanning-receipts.mjs');
+  const { sage } = await import('@aephia/atlas-kit/bindings');
+  const { ZINK_PTR_GAME_ADDRESS, ZINK_PTR_PROGRAM_ADDRESSES } = await import('@aephia/atlas-kit/client');
+  const owner = '11111111111111111111111111111111';
+  const empty = sage.getScanSignalDecoder().decode(Buffer.alloc(544));
+  const recovery = {
+    kind: 'recovery', id: 'recovery:1:outer', slot: 110, time: new Date().toISOString(),
+    fleetAddress: owner, receipt: { signal: 'signal', sequence: '22', attemptSlot: 108 },
+  };
+  const makeAccount = fields => ({
+    owner: ZINK_PTR_PROGRAM_ADDRESSES.sage,
+    data: [Buffer.from(sage.getScanSignalEncoder().encode({
+      ...empty, gameId: ZINK_PTR_GAME_ADDRESS, ownerProfile: owner, fleet: owner,
+      sequence: 22n, commitSlot: 108n, status: 4, acceptedQuantity: 123n, cargoId: 7, ...fields,
+    })).toString('base64'), 'base64'],
+  });
+  assert.equal(decodeScanReceipt(makeAccount({ commitSlot: 109n }), owner, recovery), null);
+  assert.equal(decodeScanReceipt(makeAccount({ status: 0 }), owner, recovery), null);
+  const store = new PtrStore(':memory:');
+  try {
+    let calls = 0;
+    const read = createScanReceiptReader(store, { async call(method, [addresses, options]) {
+      calls += 1;
+      assert.equal(method, 'getMultipleAccounts');
+      assert.deepEqual(addresses, ['signal']);
+      assert.equal(options.minContextSlot, 110);
+      return { value: [makeAccount({})] };
+    } });
+    assert.deepEqual((await read(owner, [recovery])).get(recovery.id), { cargoId: 7, quantity: '123' });
+    assert.deepEqual((await read(owner, [{ ...recovery, receiptCleared: true }])).get(recovery.id), { cargoId: 7, quantity: '123' });
+    assert.equal(calls, 1);
+    assert.equal(store.scanReceipts('other-profile').size, 0);
+  } finally {
+    store.close();
+  }
+});

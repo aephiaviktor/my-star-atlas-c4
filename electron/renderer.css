@@ -1324,6 +1324,14 @@ select:focus {
   white-space: nowrap;
 }
 
+.c4-scan-loot-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid rgba(77, 89, 98, 0.45);
+}
+
 .resource-chart-bars {
   display: grid;
   grid-template-columns: 32px repeat(30, minmax(4px, 1fr));

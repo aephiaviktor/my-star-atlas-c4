@@ -119,3 +119,38 @@ test('recreated fleets start unclassified and scanning filters distinguish their
   assert.equal(allFleets.total, 2);
   assert.equal(allFleets.recoveries, 1);
 });
+
+test('scan outcomes follow the signal sequence across role changes and report receipts on recovery day', () => {
+  const signal = (action, sequence, fields = {}) => activity(action, {
+    accounts: { scanSignal: 'signal' }, parameters: { expectedSequence: String(sequence) }, ...fields,
+  });
+  const rows = transactions([
+    signal('DetectSignal', 20), signal('ResolveSignal', 21), activity('StartMiningAsteroid'),
+    signal('RecoverSignal', 22), signal('AcknowledgeScanResult', 23),
+    signal('DetectSignal', 24), signal('ResolveSignal', 25), signal('AcknowledgeScanResult', 26),
+    signal('DetectSignal', 27), signal('ResolveSignal', 28),
+    signal('DetectSignal', 30), signal('ResolveSignal', 31), signal('AbandonSignal', 32),
+    signal('DetectSignal', 34, { execution: 'Failed' }), signal('DetectSignal', 34),
+    signal('ForfeitScanSignalEntropy', 35),
+  ]);
+  rows[0].time = '2026-11-25T18:00:00Z';
+  rows[3].feeRaw = '5000';
+  rows[13].feeRaw = '5100';
+  rows[14].feeRaw = '6000';
+  rows[14].events.push(activity('WarpToCoordinate'));
+  const { scans } = projectFleetActivity(rows);
+  const receipts = new Map([['tx-3:0:outer', { cargoId: 7, quantity: '9007199254740993' }]]);
+  const report = scanningReport({ scans, checkedAt: time, receipts, resources: { 7: 'Copper' } }, '', Date.parse(time), 7);
+  assert.deepEqual(scans.filter(event => event.kind === 'attempt').map(event => event.outcome), ['hit', 'miss', null, 'hit', 'miss']);
+  assert.deepEqual(scans.find(event => event.kind === 'recovery').receipt, { signal: 'signal', sequence: '23', attemptSlot: 101 });
+  assert.equal(scans.find(event => event.kind === 'recovery').receiptCleared, true);
+  assert.deepEqual(report.loot, [{ cargoId: 7, label: 'Copper', quantity: '9007199254740993' }]);
+  assert.equal(report.days.length, 7);
+  assert.equal(report.total, 4);
+  assert.equal(report.completed, 4);
+  assert.equal(report.verifiedReceipts, 1);
+  assert.equal(report.hitRate, 1 / 3);
+  assert.equal(report.failures, 1);
+  assert.equal(report.feeRaw, '10100');
+  assert.equal(report.feeTransactions, 2);
+});

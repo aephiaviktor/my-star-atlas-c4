@@ -22,18 +22,23 @@ export function createMiningReferenceData() {
     return map.get(key);
   }
 
+  function loadResources() {
+    cargo ??= listCargoDefinitions(context).then(definitions =>
+      Object.fromEntries(definitions.map(definition => [definition.id, definition.name]))).catch(() => {
+      cargo = undefined;
+      return {};
+    });
+    return cargo;
+  }
+
   return {
+    loadResources,
     async load(entries) {
       if (!entries.length) return { resources: {}, geography: { regions: [], systems: [], planets: [] } };
       const systemIds = [...new Set(entries.map(entry => entry.system))];
       const bodyIds = [...new Set(entries.map(entry => entry.planet))];
-      cargo ??= listCargoDefinitions(context).then(definitions =>
-        Object.fromEntries(definitions.map(definition => [definition.id, definition.name]))).catch(() => {
-        cargo = undefined;
-        return {};
-      });
       const [resources, resolvedSystems, resolvedBodies] = await Promise.all([
-        cargo,
+        loadResources(),
         Promise.all(systemIds.map(id => memo(systems, id, () => getStarSystem(context, id, OPTIONS)))),
         Promise.all(bodyIds.map(id => memo(bodies, id, () => getCelestialBody(context, id, OPTIONS)))),
       ]);

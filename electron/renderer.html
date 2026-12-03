@@ -142,27 +142,35 @@
                   <option value="">All Fleets</option>
                 </select>
               </label>
+              <label class="activity-filter" id="scanning-period-control" style="display: none">
+                <span>Period</span>
+                <select id="scanning-period" aria-label="Scanning date range">
+                  <option value="7">Last 7 days</option>
+                  <option value="14">Last 14 days</option>
+                  <option value="30" selected>Last 30 days</option>
+                </select>
+              </label>
               <span id="scanning-fleet-note" class="activity-filter-note">Last 30 days</span>
             </div>
 
             <div class="dashboard-grid">
               <section class="metric-card">
-                <span class="metric-label">Recoveries</span>
+                <span class="metric-label" id="sdu-avg-label">Recoveries</span>
                 <strong id="sdu-avg-value">--</strong>
                 <small id="sdu-avg-note">Awaiting C4 data</small>
               </section>
               <section class="metric-card">
-                <span class="metric-label">30d Scan Attempts</span>
+                <span class="metric-label" id="sdu-total-label">30d Scan Attempts</span>
                 <strong id="sdu-total-value">--</strong>
                 <small id="sdu-total-note">Awaiting C4 data</small>
               </section>
               <section class="metric-card">
-                <span class="metric-label">Top Fleet</span>
+                <span class="metric-label" id="sdu-top-fleet-label">Top Fleet</span>
                 <strong id="sdu-top-fleet-value">--</strong>
                 <small id="sdu-top-fleet-note">Awaiting C4 data</small>
               </section>
               <section class="metric-card">
-                <span class="metric-label">Days Active</span>
+                <span class="metric-label" id="sdu-days-active-label">Days Active</span>
                 <strong id="sdu-days-active-value">--</strong>
                 <small id="sdu-days-active-note">Awaiting C4 data</small>
               </section>
@@ -178,6 +186,13 @@
                   <div id="sdu-chart-bars" class="resource-chart-bars" aria-label="Daily scan attempts over the last 30 days">
                     <div class="chart-empty">Awaiting C4 data</div>
                   </div>
+                </section>
+                <section id="c4-scan-loot" class="resource-card" hidden>
+                  <div class="resource-card-header">
+                    <h3 class="resource-card-title">Recovered Loot</h3>
+                    <span id="c4-scan-loot-coverage" class="resource-card-total"></span>
+                  </div>
+                  <div id="c4-scan-loot-items"></div>
                 </section>
               </div>
             </section>
@@ -337,7 +352,7 @@
 
             <div class="consumption-panel active" data-consumption-panel="scanning">
               <div class="activity-filter-bar">
-                <label class="activity-filter">
+                <label class="activity-filter" id="consumption-scanning-starbase-control">
                   <span>Starbase</span>
                   <select id="consumption-scanning-starbase-filter" aria-label="Filter scanning consumption by starbase">
                     <option value="">All starbases</option>
@@ -349,27 +364,35 @@
                     <option value="">All Fleets</option>
                   </select>
                 </label>
+                <label class="activity-filter" id="consumption-scanning-period-control" style="display: none">
+                  <span>Period</span>
+                  <select id="consumption-scanning-period" aria-label="Scanning consumption date range">
+                    <option value="7">Last 7 days</option>
+                    <option value="14">Last 14 days</option>
+                    <option value="30" selected>Last 30 days</option>
+                  </select>
+                </label>
                 <span id="consumption-scanning-filter-note" class="activity-filter-note">Last 30 days</span>
               </div>
 
               <div class="dashboard-grid">
                 <section class="metric-card">
-                  <span class="metric-label">Daily Average</span>
+                  <span class="metric-label" id="consumption-scanning-avg-label">Daily Average</span>
                   <strong id="consumption-scanning-avg-value">--</strong>
                   <small id="consumption-scanning-avg-note">Awaiting C4 data</small>
                 </section>
                 <section class="metric-card">
-                  <span class="metric-label">30d Consumed</span>
+                  <span class="metric-label" id="consumption-scanning-total-label">30d Consumed</span>
                   <strong id="consumption-scanning-total-value">--</strong>
                   <small id="consumption-scanning-total-note">Awaiting C4 data</small>
                 </section>
                 <section class="metric-card">
-                  <span class="metric-label">Top Asset</span>
+                  <span class="metric-label" id="consumption-scanning-top-label">Top Asset</span>
                   <strong id="consumption-scanning-top-value">--</strong>
                   <small id="consumption-scanning-top-note">Awaiting C4 data</small>
                 </section>
                 <section class="metric-card">
-                  <span class="metric-label">Assets</span>
+                  <span class="metric-label" id="consumption-scanning-asset-count-label">Assets</span>
                   <strong id="consumption-scanning-asset-count-value">--</strong>
                   <small id="consumption-scanning-asset-count-note">Awaiting C4 data</small>
                 </section>

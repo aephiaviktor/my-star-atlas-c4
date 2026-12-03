@@ -21,6 +21,10 @@ class PtrStore {
         profile TEXT NOT NULL, address TEXT NOT NULL, snapshot TEXT NOT NULL,
         PRIMARY KEY (profile, address)
       );
+      CREATE TABLE IF NOT EXISTS scan_receipt (
+        profile TEXT NOT NULL, recovery_id TEXT NOT NULL, cargo_id INTEGER NOT NULL, quantity TEXT NOT NULL,
+        PRIMARY KEY (profile, recovery_id)
+      );
     `);
     const fleetColumns = this.db.prepare('PRAGMA table_info(fleet)').all();
     if (!fleetColumns.some(column => column.name === 'label')) {
@@ -111,6 +115,18 @@ class PtrStore {
     `);
     this.write(() => {
       for (const [address, snapshot] of snapshots) save.run(profile, address, JSON.stringify(snapshot));
+    });
+  }
+
+  scanReceipts(profile) {
+    const rows = this.db.prepare('SELECT recovery_id, cargo_id, quantity FROM scan_receipt WHERE profile = ?').all(profile);
+    return new Map(rows.map(row => [row.recovery_id, { cargoId: row.cargo_id, quantity: row.quantity }]));
+  }
+
+  saveScanReceipts(profile, receipts) {
+    const insert = this.db.prepare('INSERT OR IGNORE INTO scan_receipt VALUES (?, ?, ?, ?)');
+    this.write(() => {
+      for (const [id, { cargoId, quantity }] of receipts) insert.run(profile, id, cargoId, quantity);
     });
   }
 
