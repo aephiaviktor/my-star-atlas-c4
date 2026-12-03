@@ -104,15 +104,25 @@ if (!app.requestSingleInstanceLock()) {
     handle('fleet:list', async (options = {}) => {
       const { faction, profile } = profileFor(await settings.get(), options.faction);
       if (!profile) return { ok: false, error: 'Configure a C4 player profile' };
-      const force = options.trigger === 'manual';
-      const [result, activity] = await Promise.all([
-        readFleet(faction, profile, force),
-        readActivity(profile, force).catch(error => ({ warning: error.message })),
-      ]);
+      const force = options.force === true || options.trigger === 'manual';
+      const result = await readFleet(faction, profile, force);
+      if (!result.ok || !result.fleets.length) return result;
+      const ptr = await getPtrSync();
+      const { mostRecentFleetRole } = await import('./c4-recent-fleet-roles.mjs');
+      const activity = await ptr.readActivity(profile).catch(() => null);
+      const archivedRoles = activity?.roles ?? new Map();
+      const { snapshots, failed } = await ptr.recentFleetRoles(profile, result.fleets, archivedRoles, {
+        refresh: options.refreshRoles === true, force,
+      });
+      const timestamps = result.fleets.map(fleet => snapshots.get(fleet.key)?.checkedAt).filter(Boolean).sort();
+      const roleWarning = failed.length
+        ? `Recent role refresh incomplete for ${failed.map(item => item.fleet).join(', ')}. ${failed[0].error}`
+        : null;
       return {
-        ...result, roleWarning: activity.warning, rolesCheckedAt: activity.checkedAt,
+        ...result, roleWarning, rolesCheckedAt: timestamps.at(-1), archivedRolesCheckedAt: activity?.checkedAt,
         fleets: result.fleets.map(fleet => {
-          const roleEvidence = currentFleetRole(fleet, activity.roles?.get(fleet.key));
+          const evidence = mostRecentFleetRole(snapshots.get(fleet.key), archivedRoles.get(fleet.key));
+          const roleEvidence = currentFleetRole(fleet, evidence);
           return { ...fleet, role: roleEvidence?.role ?? 'Unclassified', roleEvidence };
         }),
       };

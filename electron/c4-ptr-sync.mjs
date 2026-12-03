@@ -3,6 +3,7 @@ import { sage } from '@aephia/atlas-kit/bindings';
 import { ZINK_PTR_GAME_ADDRESS, ZINK_PTR_PROGRAM_ADDRESSES } from '@aephia/atlas-kit/client';
 import { decodeRecord } from './c4-decoder.mjs';
 import { projectFleetActivity } from './c4-fleet-activity.js';
+import { createRecentFleetRoles } from './c4-recent-fleet-roles.mjs';
 
 export const PTR_START_SLOT = 69_275_841;
 const COMMITMENT = 'finalized';
@@ -223,6 +224,9 @@ function snapshot(store, profile, recentLimit) {
 export function createPtrSync(store, { rpc = createPtrRpc() } = {}) {
   const pending = new Map();
   const activityByProfile = new Map();
+  const recentFleetRoles = createRecentFleetRoles(store, {
+    rpc, decodeEvidence, commitment: COMMITMENT, startSlot: PTR_START_SLOT, batchSize: TRANSACTION_BATCH_SIZE,
+  });
   async function sync(profile) {
     store.rememberFleets(profile, await discoverFleets(rpc, profile));
     const fleets = store.fleets(profile);
@@ -267,6 +271,12 @@ export function createPtrSync(store, { rpc = createPtrRpc() } = {}) {
         });
       }
       return activityByProfile.get(owner);
+    },
+    recentFleetRoles(profile, fleets, archivedRoles, { refresh = false, force = false } = {}) {
+      const owner = address(profile);
+      return refresh || force
+        ? recentFleetRoles.refresh(owner, fleets, archivedRoles, force)
+        : { snapshots: store.recentRoles(owner), failed: [] };
     },
     sync(profile) {
       const owner = address(profile);

@@ -7,6 +7,7 @@ import { sage } from '@aephia/atlas-kit/bindings';
 import { ZINK_PTR_PROGRAM_ADDRESSES } from '@aephia/atlas-kit/client';
 import { PtrStore } from '../electron/c4-ptr-store.js';
 import { createPtrSync, PTR_START_SLOT } from '../electron/c4-ptr-sync.mjs';
+import { createRecentFleetRoles, mostRecentFleetRole } from '../electron/c4-recent-fleet-roles.mjs';
 
 const base58 = getBase58Decoder();
 const key = n => base58.decode(new Uint8Array(32).fill(n));
@@ -96,4 +97,58 @@ test('PTR sync excludes older phases, resumes safely and orders reused fleet add
   assert.equal(final.recent[0].events[0].creationSignature, recreated.signature);
   assert.equal(await sync.sync(profile), 0);
   assert.deepEqual(fetched, [failedClose.signature]);
+});
+
+test('recent roles refresh despite a stale archive and retain evidence when another fleet fails', async t => {
+  const store = new PtrStore(':memory:');
+  t.after(() => store.close());
+  const other = key(8);
+  const fleetList = [{ key: fleet, label: 'SF-01' }, { key: other, label: 'CF-01' }];
+  const oldSync = '2026-12-02T23:09:00.000Z';
+  const start = PTR_START_SLOT;
+  const archived = { role: 'Mining', slot: start };
+  store.rememberFleets(profile, [{ address: fleet, label: 'SF-01' }]);
+  store.finish(profile, new Map([[fleet, 'unreachable-archive-cursor']]), oldSync);
+  const scan = { signature: 'scan', slot: start + 2, err: null };
+  const recreated = { signature: 'recreated', slot: start + 3, err: null };
+  let head = [scan];
+  const requested = [];
+  const rpc = {
+    async call(method, [account, params]) {
+      assert.equal(method, 'getSignaturesForAddress');
+      assert.equal(params.limit, 80);
+      assert.equal(params.before, undefined);
+      if (account === other) throw Error('RPC unavailable for this fleet');
+      return head;
+    },
+    async transactions(signatures) {
+      requested.push(...signatures);
+      return signatures;
+    },
+  };
+  const service = createRecentFleetRoles(store, {
+    rpc, commitment: 'finalized', startSlot: start, batchSize: 10,
+    async decodeEvidence(row) {
+      const action = row.signature === 'recreated' ? 'CreateFleet' : 'DetectSignal';
+      return { ...row, decoded: {
+        execution: 'Success',
+        events: [{ action, fleetAddress: fleet, instructionIndex: 0 }],
+      } };
+    },
+  });
+  const archivedRoles = new Map([[fleet, archived]]);
+  const first = await service.refresh(profile, fleetList, archivedRoles, false);
+  assert.equal(first.failed[0].fleet, 'CF-01');
+  assert.equal(mostRecentFleetRole(first.snapshots.get(fleet), archived).role, 'Scanning');
+  assert.equal(store.checkedAt(profile), oldSync);
+  assert.equal(store.fleets(profile)[0].cursor, 'unreachable-archive-cursor');
+  assert.deepEqual(store.history(profile), []);
+  await service.refresh(profile, [fleetList[0]], archivedRoles, false);
+  assert.deepEqual(requested, ['scan']);
+
+  head = [recreated, scan];
+  const second = await service.refresh(profile, [fleetList[0]], archivedRoles, true);
+  assert.equal(mostRecentFleetRole(second.snapshots.get(fleet), archived), null);
+  assert.deepEqual(requested, ['scan','recreated']);
+  assert.equal(store.checkedAt(profile), oldSync);
 });

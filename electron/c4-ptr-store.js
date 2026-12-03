@@ -17,6 +17,10 @@ class PtrStore {
       );
       CREATE INDEX IF NOT EXISTS chain_transaction_slot ON chain_transaction(profile, slot);
       CREATE TABLE IF NOT EXISTS sync (profile TEXT PRIMARY KEY, checked_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS recent_fleet_role (
+        profile TEXT NOT NULL, address TEXT NOT NULL, snapshot TEXT NOT NULL,
+        PRIMARY KEY (profile, address)
+      );
     `);
     const fleetColumns = this.db.prepare('PRAGMA table_info(fleet)').all();
     if (!fleetColumns.some(column => column.name === 'label')) {
@@ -93,6 +97,29 @@ class PtrStore {
 
   checkedAt(profile) {
     return this.db.prepare('SELECT checked_at FROM sync WHERE profile = ?').get(profile)?.checked_at ?? null;
+  }
+
+  recentRoles(profile) {
+    const rows = this.db.prepare('SELECT address, snapshot FROM recent_fleet_role WHERE profile = ?').all(profile);
+    return new Map(rows.map(({ address, snapshot }) => [address, JSON.parse(snapshot)]));
+  }
+
+  saveRecentRoles(profile, snapshots) {
+    const save = this.db.prepare(`
+      INSERT INTO recent_fleet_role (profile, address, snapshot) VALUES (?, ?, ?)
+      ON CONFLICT (profile, address) DO UPDATE SET snapshot = excluded.snapshot
+    `);
+    this.write(() => {
+      for (const [address, snapshot] of snapshots) save.run(profile, address, JSON.stringify(snapshot));
+    });
+  }
+
+  findTransactions(profile, signatures) {
+    if (!signatures.length) return [];
+    return this.db.prepare(`
+      SELECT signature, slot, block_index, decoded FROM chain_transaction
+      WHERE profile = ? AND signature IN (${signatures.map(() => '?').join(', ')})
+    `).all(profile, ...signatures).map(row => ({ ...row, decoded: JSON.parse(row.decoded) }));
   }
 
   close() {

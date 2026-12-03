@@ -5305,10 +5305,11 @@ function renderFleetSearch() {
   const managedCount = Number(latestFleetResult.managedFleetCount ?? 0);
   const filterPrefix = hasQuery ? `${filteredFleets.length} of ${fleets.length}` : `${fleets.length}`;
   const fleetStatus = `${filterPrefix} fleets loaded from z.ink at ${formatCheckedAt(latestFleetResult.checkedAt)}`;
-  const { roleWarning, rolesCheckedAt } = latestFleetResult;
+  const { roleWarning, rolesCheckedAt, archivedRolesCheckedAt } = latestFleetResult;
   const roleStatus = roleWarning || (rolesCheckedAt
-    ? `Roles synced ${formatCheckedAt(rolesCheckedAt)}`
-    : 'Select Refresh data to import fleet roles');
+    ? `Recent roles checked at ${formatCheckedAt(rolesCheckedAt)}`
+    : archivedRolesCheckedAt ? `Role history last imported at ${formatCheckedAt(archivedRolesCheckedAt)}`
+      : 'Select Refresh data to check fleet roles');
   setFleetStatus(`${fleetStatus} · ${roleStatus}`);
 }
 
@@ -5331,12 +5332,12 @@ function renderFleets(result) {
   renderFleetSearch();
 }
 
-async function refreshFleets() {
+async function refreshFleets({ force = false } = {}) {
   const telemetryTrigger = typeof rendererTelemetryTrigger !== 'undefined' && typeof TELEMETRY_TRIGGERS !== 'undefined' && TELEMETRY_TRIGGERS.has(rendererTelemetryTrigger)
     ? rendererTelemetryTrigger
     : 'unknown';
   if (typeof rendererTelemetryTrigger !== 'undefined') rendererTelemetryTrigger = 'unknown';
-  const settings = { ...(latestSettings || getFormPayload()), trigger: telemetryTrigger };
+  const settings = { ...(latestSettings || getFormPayload()), trigger: telemetryTrigger, force, refreshRoles: true };
   const faction = normalizeFaction(settings.faction);
   if (!getActivePlayerProfile(settings)) {
     latestFleetResult = null;
@@ -5346,7 +5347,7 @@ async function refreshFleets() {
   }
 
   renderFleetEmpty('Loading current fleet data…');
-  setFleetStatus('Reading current fleets and ships from z.ink…');
+  setFleetStatus('Reading current fleets and recent role evidence from z.ink…');
   try {
     const result = await api.getFleets(settings);
     if (faction !== normalizeFaction((latestSettings || getFormPayload()).faction)) return;
@@ -10312,7 +10313,7 @@ function refreshVisibleIdentity({ force = false } = {}) {
 
 function refreshCurrentVisibleData() {
   if (currentSection === 'transactions') return window.refreshPtrTransactions?.(true);
-  if (currentSection === 'fleet') return refreshFleets();
+  if (currentSection === 'fleet') return refreshFleets({ force: true });
   if (currentSection === 'earnings') {
     if (currentEarningsSubtab === 'marketplace') return refreshMarketplace({ sync: true });
     if (currentEarningsSubtab === 'breakeven') return refreshBreakeven({ force: true });
