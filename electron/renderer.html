@@ -188,6 +188,34 @@
                     <div class="chart-empty">Awaiting C4 data</div>
                   </div>
                 </section>
+                <section id="c4-scan-xp" class="resource-card" hidden>
+                  <div class="resource-card-header">
+                    <h3 class="resource-card-title">Data Runner XP per Day</h3>
+                    <span id="c4-scan-xp-total" class="resource-card-total"></span>
+                  </div>
+                  <div class="c4-scan-xp-legend"><span class="c4-scan-xp-requested">Requested</span><span class="c4-scan-xp-awarded">Awarded</span></div>
+                  <div id="c4-scan-xp-bars" class="resource-chart-bars" aria-label="Daily requested and awarded Data Runner XP"></div>
+                  <small id="c4-scan-xp-coverage" class="activity-filter-note"></small>
+                </section>
+                <section id="c4-scan-patterns" class="resource-card" hidden>
+                  <div class="resource-card-header"><h3 class="resource-card-title">Scan Patterns</h3></div>
+                  <table class="c4-scan-table">
+                    <thead><tr><th>Pattern</th><th>Attempts</th><th>Share</th></tr></thead>
+                    <tbody id="c4-scan-pattern-rows"></tbody>
+                  </table>
+                </section>
+                <section id="c4-scan-loot-chart" class="resource-card" hidden>
+                  <div class="resource-card-header">
+                    <h3 class="resource-card-title">Loot Drops per Day</h3>
+                    <span id="c4-scan-drop-coverage" class="activity-filter-note"></span>
+                  </div>
+                  <label class="c4-scan-pattern-filter"><span>Loot and XP pattern</span><select id="c4-scan-pattern-filter"></select></label>
+                  <div id="c4-scan-drop-bars" class="resource-chart-bars" aria-label="Daily verified loot drops by rarity"></div>
+                  <table class="c4-scan-table">
+                    <thead><tr><th>Rarity</th><th>Drops</th><th>Share of known rarity</th></tr></thead>
+                    <tbody id="c4-scan-rarity-rows"></tbody>
+                  </table>
+                </section>
                 <section id="c4-scan-loot" class="resource-card" hidden>
                   <div class="resource-card-header">
                     <h3 class="resource-card-title">Recovered Loot</h3>

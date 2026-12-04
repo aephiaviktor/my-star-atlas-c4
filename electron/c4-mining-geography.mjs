@@ -1,6 +1,7 @@
 import { createSageContext } from '@aephia/atlas-kit/client';
 import { listCargoDefinitions } from '@aephia/atlas-kit/cargo';
 import { getStarSystem, getCelestialBody } from '@aephia/atlas-kit/world';
+import { getScanPatterns } from '@aephia/atlas-kit/scanning';
 import { createSolanaRpc } from '@solana/kit';
 
 const UNKNOWN_REGION = 'unresolved';
@@ -10,7 +11,7 @@ export function createMiningReferenceData() {
   const context = createSageContext({ cluster: 'zink-ptr', rpc: createSolanaRpc('https://testnet-rpc.z.ink') });
   const systems = new Map();
   const bodies = new Map();
-  let cargo;
+  let cargo, scanPatterns;
 
   function memo(map, key, load) {
     if (!map.has(key)) {
@@ -33,6 +34,14 @@ export function createMiningReferenceData() {
 
   return {
     loadResources,
+    loadScanPatterns() {
+      scanPatterns ??= getScanPatterns(context, OPTIONS).then(patterns =>
+        Object.fromEntries(patterns.map(({ id, name }) => [id, name]))).catch(() => {
+        scanPatterns = undefined;
+        return {};
+      });
+      return scanPatterns;
+    },
     async load(entries) {
       if (!entries.length) return { resources: {}, geography: { regions: [], systems: [], planets: [] } };
       const systemIds = [...new Set(entries.map(entry => entry.system))];

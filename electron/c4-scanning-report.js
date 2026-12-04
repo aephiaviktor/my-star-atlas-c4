@@ -1,7 +1,9 @@
+const { buildScanBreakdowns } = require('./c4-scanning-breakdowns');
 const DAY_MS = 86_400_000;
 const PTR_LAUNCH_DAY = Date.UTC(2026, 10, 21);
 
-function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {} }, requestedFleet = '', now = Date.now(), period = 30) {
+function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {}, xpAwards = [], patternNames = {} },
+  requestedFleet = '', now = Date.now(), period = 30) {
   const range = period === 'launch' ? period : [7, 14, 30].includes(Number(period)) ? Number(period) : 30;
   const today = Math.floor(now / DAY_MS) * DAY_MS;
   const cutoff = range === 'launch' ? PTR_LAUNCH_DAY : today - (range - 1) * DAY_MS;
@@ -38,8 +40,8 @@ function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {}
   let total = 0, completed = 0, hits = 0, misses = 0, recoveries = 0, failures = 0, verifiedReceipts = 0;
   let feeRaw = 0n, feeTransactions = 0;
   const loot = new Map();
-  for (const { event, value, day } of events) {
-    if (selectedFleet && selectedFleet !== value) continue;
+  const selectedEvents = selectedFleet ? events.filter(({ value }) => value === selectedFleet) : events;
+  for (const { event, day } of selectedEvents) {
     if (!days.has(day)) days.set(day, { attempts: 0, feeRaw: 0n });
     const daily = days.get(day);
     switch (event.kind) {
@@ -73,7 +75,7 @@ function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {}
   }
 
   const dailyRows = [];
-  if (days.size) {
+  if (days.size || xpAwards.length) {
     for (let day = cutoff; day <= today; day += DAY_MS) {
       const row = days.get(day);
       dailyRows.push({
@@ -82,12 +84,18 @@ function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {}
       });
     }
   }
+  const selectedAwards = xpAwards.filter(award => {
+    const time = Date.parse(award.time);
+    return time >= cutoff && time <= now &&
+      (!selectedFleet || selectedFleet === JSON.stringify([award.fleetAddress, award.lifetimeId]));
+  });
   return {
     ok: true, scanActivity: true, checkedAt, period: range, periodLabel: range === 'launch' ? 'Since PTR 3.2 launch' : `Last ${range} days`,
     cutoff, days: dailyRows, selectedFleet,
     total, completed, hits, misses, recoveries, failures, verifiedReceipts,
     hitRate: hits + misses ? hits / (hits + misses) : null,
     feeRaw: feeRaw.toString(), feeTransactions,
+    breakdowns: buildScanBreakdowns({ events: selectedEvents, xpAwards: selectedAwards, days: dailyRows, receipts, resources, patternNames }),
     loot: [...loot].map(([cargoId, quantity]) => ({
       cargoId, label: resources[cargoId] || `Cargo #${cargoId}`, quantity: quantity.toString(),
     })).sort((a, b) => a.label.localeCompare(b.label)),

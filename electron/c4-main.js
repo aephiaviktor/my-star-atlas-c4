@@ -198,15 +198,21 @@ if (!app.requestSingleInstanceLock()) {
         const activity = await ptr.readScanningActivity(profile, {
           force: options.force === true, backfill: options.backfill === true,
         });
-        let receipts, resources;
+        let receipts, resources, xpAwards, patternNames;
         if (includeLoot) {
-          receipts = await ptr.readScanReceipts(profile, activity.scans);
-          if (receipts.size) {
-            resources = await getReferenceData().then(references => references.loadResources()).catch(() => ({}));
+          receipts = await ptr.readScanReceipts(profile, activity.scans, activity.awards);
+          xpAwards = ptr.readScanXp(profile, activity.awards);
+          const hasPatterns = activity.scans.some(scan => scan.patternId != null);
+          if (receipts.size || hasPatterns) {
+            const references = await getReferenceData().catch(() => null);
+            [resources, patternNames] = await Promise.all([
+              receipts.size ? references?.loadResources() : undefined,
+              hasPatterns ? references?.loadScanPatterns() : undefined,
+            ]);
           }
         }
         const now = Date.now();
-        const report = scanningReport({ ...activity, receipts, resources }, options.fleetFilter, now, options.period);
+        const report = scanningReport({ ...activity, receipts, resources, xpAwards, patternNames }, options.fleetFilter, now, options.period);
         const coverage = [...activity.scanSync.states.values()];
         const incomplete = coverage.some(state => state.newerBefore ||
           (!state.launchHistory && (state.oldestAt == null || state.oldestAt > report.cutoff)));

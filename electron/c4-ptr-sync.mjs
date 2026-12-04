@@ -4,7 +4,7 @@ import { ZINK_PTR_GAME_ADDRESS, ZINK_PTR_PROGRAM_ADDRESSES } from '@aephia/atlas
 import { decodeRecord } from './c4-decoder.mjs';
 import { projectFleetActivity } from './c4-fleet-activity.js';
 import { createRecentFleetRoles } from './c4-recent-fleet-roles.mjs';
-import { createScanReceiptReader, createScanReceiptWatcher } from './c4-scanning-receipts.mjs';
+import { attachScanXp, createScanReceiptReader, createScanReceiptWatcher } from './c4-scanning-receipts.mjs';
 import { createScanningSync } from './c4-scanning-sync.mjs';
 
 export const PTR_START_SLOT = 69_275_841;
@@ -309,11 +309,13 @@ export function createPtrSync(store, { rpc = createPtrRpc() } = {}) {
       const checkedAt = [archivedAt, scanSync.checkedAt, ...[...scanSync.states.values()].map(state => state.checkedAt)]
         .filter(Boolean).sort().at(-1);
       const receiptRevision = options.backfill ? cached?.receiptRevision : revision;
-      const result = { scans: projectFleetActivity(transactions).scans, checkedAt, scanSync, archivedAt, receiptRevision };
+      const { scans, awards } = projectFleetActivity(transactions);
+      const result = { scans, awards, checkedAt, scanSync, archivedAt, receiptRevision };
       scanActivityByProfile.set(owner, result);
       return result;
     },
     readScanReceipts,
+    readScanXp(profile, awards) { return attachScanXp(awards, store.scanReceiptObservations(profile)); },
     watchScanReceipts(profile) { receiptWatcher.watch(profile ? address(profile) : null); },
     scanReceiptStatus: receiptWatcher.status,
     dispose() { receiptWatcher.dispose(); },

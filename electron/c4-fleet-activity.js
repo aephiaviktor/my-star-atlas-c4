@@ -28,12 +28,14 @@ function scanSequence(event) {
   return /^\d+$/.test(sequence ?? '') ? BigInt(sequence) : null;
 }
 
-function recordScan(scans, lifetime, event, evidence) {
+function recordScan(scans, awards, lifetime, event, evidence) {
   const { action } = event;
   const signal = event.accounts?.scanSignal;
   const sequence = scanSequence(event);
   if (action === 'Scan' || action === 'DetectSignal') {
-    const attempt = { ...evidence, kind: 'attempt', completed: action === 'Scan', outcome: null };
+    const attempt = { ...evidence, kind: 'attempt', completed: action === 'Scan', outcome: null,
+      patternId: event.parameters?.scanPatternId ?? null,
+    };
     scans.push(attempt);
     lifetime.scan = signal && sequence !== null ? { signal, sequence, attempt } : null;
     return;
@@ -49,15 +51,26 @@ function recordScan(scans, lifetime, event, evidence) {
   if (offset === 2n && CONTACT_ACTIONS.has(action)) {
     scan.attempt.completed = true;
     scan.attempt.outcome = 'hit';
+    if (scan.miss) scan.miss.skip = true;
+  }
+  if (offset === 1n && (action === 'ResolveSignal' || action === 'ForfeitScanSignalEntropy')) {
+    scan.miss = {
+      ...evidence, status: 'no-contact', patternId: scan.attempt.patternId,
+      receipt: { signal, sequence: String(sequence + 1n), attemptSlot: scan.attempt.slot },
+    };
+    awards.push(scan.miss);
   }
   if (action === 'RecoverSignal') {
     const recovery = {
-      ...evidence, kind: 'recovery', id: `${evidence.signature}:${evidence.instructionIndex}:${evidence.innerIndex ?? 'outer'}`,
+      ...evidence, kind: 'recovery', status: 'recovered', id: `${evidence.signature}:${evidence.instructionIndex}:${evidence.innerIndex ?? 'outer'}`,
+      patternId: offset === 2n ? scan.attempt.patternId : null,
       receipt: offset === 2n ? { signal, sequence: String(sequence + 1n), attemptSlot: scan.attempt.slot } : null,
     };
     scans.push(recovery);
+    awards.push(recovery);
     if (recovery.receipt) scan.recovery = recovery;
   }
+  if (offset === 2n && action === 'AcknowledgeScanResult' && scan.miss) scan.miss.receiptCleared = true;
   if (offset === 3n && action === 'AcknowledgeScanResult' && scan.recovery) scan.recovery.receiptCleared = true;
   if (action === 'AcknowledgeScanResult' || action === 'OpenScanSignal' || action === 'CloseScanSignal') {
     lifetime.scan = null;
@@ -138,6 +151,7 @@ function projectFleetActivity(transactions, { onRoleEvidence } = {}) {
   const lastDisband = new Map();
   const changes = [];
   const scans = [];
+  const awards = [];
   for (const tx of transactions) {
     if (tx.execution === 'Failed') {
       recordScanTransaction(scans, lifetimes, tx);
@@ -175,7 +189,7 @@ function projectFleetActivity(transactions, { onRoleEvidence } = {}) {
         signature: tx.signature, slot: tx.slot, time: tx.time,
         instructionIndex: event.instructionIndex, innerIndex: event.innerIndex,
       };
-      if (SCAN_ACTIONS.has(action)) recordScan(scans, lifetime, event, evidence);
+      if (SCAN_ACTIONS.has(action)) recordScan(scans, awards, lifetime, event, evidence);
 
       let role = ROLE_BY_ACTION.get(action);
       if (role || CARGO_BREAKS.has(action)) {
@@ -192,7 +206,7 @@ function projectFleetActivity(transactions, { onRoleEvidence } = {}) {
     }
     recordScanTransaction(scans, lifetimes, tx);
   }
-  return { roles, changes, scans };
+  return { roles, changes, scans, awards: awards.filter(award => !award.skip) };
 }
 
 module.exports = { projectFleetActivity, currentFleetRole, SCAN_ACTIONS };

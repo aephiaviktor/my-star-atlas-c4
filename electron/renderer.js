@@ -240,6 +240,7 @@ const sduChartBars = document.querySelector('#sdu-chart-bars');
 const scanningFleetFilter = document.querySelector('#scanning-fleet-filter');
 const scanningFleetNote = document.querySelector('#scanning-fleet-note');
 const scanningPeriod = document.querySelector('#scanning-period');
+const scanPatternFilter = document.querySelector('#c4-scan-pattern-filter');
 const miningTotalValue = document.querySelector('#mining-total-value');
 const miningTotalNote = document.querySelector('#mining-total-note');
 const miningAvgValue = document.querySelector('#mining-avg-value');
@@ -2260,7 +2261,7 @@ function updateSelectOptions(select, options, selectedValue, allLabel) {
 
 function renderSduEmpty(message) {
   latestSduResult = null;
-  document.querySelector('#c4-scan-loot').hidden = true;
+  for (const id of ['loot', 'loot-chart', 'patterns', 'xp']) document.querySelector(`#c4-scan-${id}`).hidden = true;
   setText(sduTotalValue, '--');
   setText(sduTotalNote, message);
   setText(sduAvgValue, '--');
@@ -2380,6 +2381,112 @@ function renderScanningBars(days, unit, minimumHeight = 0) {
   }
 }
 
+const scanRarityColors = {
+  Common: '#91a5b6', Uncommon: '#57c6a1', Rare: '#6eaff4', Epic: '#bc96ed',
+  Legendary: '#f1bb65', Anomalous: '#fe8593', Unknown: '#766970',
+};
+
+function renderScanStatRows(tbody, rows) {
+  const percent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 });
+  tbody.replaceChildren(...rows.map(({ label, count, share, color }) => {
+    const row = document.createElement('tr');
+    const title = document.createElement('td');
+    if (color) {
+      const key = document.createElement('span');
+      key.className = 'c4-scan-rarity-key';
+      key.style.setProperty('--scan-color', color);
+      title.append(key);
+    }
+    title.append(label);
+    const quantity = document.createElement('td');
+    quantity.textContent = formatWholeNumber(count);
+    const percentage = document.createElement('td');
+    percentage.textContent = share == null ? '—' : percent.format(share);
+    row.append(title, quantity, percentage);
+    return row;
+  }));
+}
+
+function resetScanBarChart(chart, count, max, emptyMessage) {
+  chart.replaceChildren();
+  if (max == null) {
+    const empty = document.createElement('div');
+    empty.className = 'chart-empty';
+    empty.textContent = emptyMessage;
+    chart.append(empty);
+    return;
+  }
+  chart.style.gridTemplateColumns = `32px repeat(${count}, minmax(9px, 1fr))`;
+  chart.style.overflowX = 'auto';
+  chart.append(createYAxis(max));
+}
+
+function renderScanBreakdowns(result) {
+  const groups = result.breakdowns;
+  if (!groups?.length) return;
+  for (const id of ['loot-chart', 'patterns', 'xp']) document.querySelector(`#c4-scan-${id}`).hidden = false;
+  const selected = groups.find(group => group.value === scanPatternFilter.value) ?? groups[0];
+  scanPatternFilter.replaceChildren(...groups.map(({ value, label }) => {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = label;
+    return option;
+  }));
+  scanPatternFilter.value = selected.value;
+  scanPatternFilter.disabled = groups.length < 2;
+
+  const patternRows = groups.filter(group => group.value && group.attempts).sort((a, b) => b.attempts - a.attempts);
+  renderScanStatRows(document.querySelector('#c4-scan-pattern-rows'), patternRows.map(group => ({
+    label: group.label, count: group.attempts, share: group.attemptShare,
+  })));
+  renderScanStatRows(document.querySelector('#c4-scan-rarity-rows'), selected.rarities.map(row => ({
+    ...row, color: scanRarityColors[row.label],
+  })));
+  setText(document.querySelector('#c4-scan-drop-coverage'), `${formatWholeNumber(selected.verifiedReceipts)} of ${formatWholeNumber(selected.recoveries)} recovery receipts verified`);
+
+  const loot = document.querySelector('#c4-scan-drop-bars');
+  const maxDrops = Math.max(0, ...selected.rows.map(day => day.stacks.reduce((sum, stack) => sum + stack.count, 0)));
+  resetScanBarChart(loot, selected.rows.length, maxDrops || null, 'No verified loot drops for this selection yet.');
+  if (maxDrops) for (const { label, stacks } of selected.rows) {
+    const day = document.createElement('div');
+    day.className = 'resource-chart-bar';
+    for (const { rarity, count, items } of stacks) {
+      const bar = document.createElement('span');
+      bar.className = 'resource-chart-fill';
+      bar.style.setProperty('--scan-color', scanRarityColors[rarity]);
+      bar.style.height = `${count / maxDrops * 100}%`;
+      bar.title = `${label} · ${rarity} · ${formatWholeNumber(count)} drops\n` +
+        items.map(item => `${item.label} · ${BigInt(item.quantity).toLocaleString()}`).join('\n');
+      bar.setAttribute('aria-label', bar.title);
+      day.append(bar);
+    }
+    loot.append(day);
+  }
+
+  const xpChart = document.querySelector('#c4-scan-xp-bars');
+  const awarded = BigInt(selected.awarded).toLocaleString();
+  setText(document.querySelector('#c4-scan-xp-total'), selected.verified ? `${awarded} XP awarded` : '—');
+  const xpTotals = selected.verified ? `${formatDecimal(selected.requested)} requested · ${awarded} awarded · ` : '';
+  setText(document.querySelector('#c4-scan-xp-coverage'), xpTotals + `${formatWholeNumber(selected.verified)} verified XP receipts` +
+    (selected.unverified ? ` · ${formatWholeNumber(selected.unverified)} outcomes lack XP receipts` : ''));
+  const maxXp = selected.verified ? Math.max(1, ...selected.rows.flatMap(row => [Number(row.requested), Number(row.awarded)])) : null;
+  resetScanBarChart(xpChart, selected.rows.length, maxXp, 'No verified XP for this selection yet.');
+  if (maxXp) for (const row of selected.rows) {
+    const day = document.createElement('div');
+    day.className = 'resource-chart-bar';
+    day.title = row.requested == null ? `${row.label} · No verified XP`
+      : `${row.label} · ${formatDecimal(row.requested, 3)} XP requested, ${BigInt(row.awarded).toLocaleString()} awarded`;
+    if (row.unverified) day.title += ` · ${row.unverified} outcomes lack XP receipts`;
+    for (const kind of ['requested', 'awarded']) {
+      const bar = document.createElement('span');
+      bar.className = `resource-chart-fill${row[kind] == null ? '' : ` c4-scan-xp-${kind}`}`;
+      bar.style.height = row[kind] == null ? (row.unverified ? '2px' : '0') : `${Number(row[kind]) / maxXp * 100}%`;
+      day.append(bar);
+    }
+    xpChart.append(day);
+  }
+}
+
 function renderC4ScanActivity(result) {
   const { checkedAt, days, recoveries, total, warning, hits, misses, completed, hitRate, failures, verifiedReceipts, loot, periodLabel } = result;
   if (!checkedAt) {
@@ -2401,6 +2508,7 @@ function renderC4ScanActivity(result) {
   setText(sduChartTotal, formatWholeNumber(total));
   setText(scanningFleetNote, warning || `${periodLabel} · UTC`);
   sduChartBars.setAttribute('aria-label', `Daily scan attempts · ${periodLabel}`);
+  renderScanBreakdowns(result);
 
   document.querySelector('#c4-scan-loot').hidden = false;
   setText(document.querySelector('#c4-scan-loot-coverage'), `${verifiedReceipts} of ${recoveries} recovery receipts verified`);
@@ -10835,6 +10943,9 @@ scanningFleetFilter.addEventListener('change', () => {
   selectedScanningFleet = scanningFleetFilter.value;
   if (selectCachedSduFleet(latestSduResult, selectedScanningFleet)) return;
   refreshDailySdu();
+});
+scanPatternFilter.addEventListener('change', () => {
+  if (latestSduResult?.scanActivity) renderScanBreakdowns(latestSduResult);
 });
 
 miningStarbaseFilter.addEventListener('change', () => {

@@ -153,7 +153,12 @@ class PtrStore {
   }
 
   saveScanReceiptObservation(profile, witness, observation) {
-    return this.db.prepare('INSERT OR IGNORE INTO scan_receipt_observation VALUES (?, ?, ?)')
+    return this.db.prepare(`
+      INSERT INTO scan_receipt_observation VALUES (?, ?, ?)
+      ON CONFLICT (profile, witness) DO UPDATE SET observation = excluded.observation
+      WHERE json_extract(scan_receipt_observation.observation, '$.xpAwarded') IS NULL
+        AND json_extract(excluded.observation, '$.xpAwarded') IS NOT NULL
+    `)
       .run(profile, witness, JSON.stringify(observation)).changes > 0;
   }
 

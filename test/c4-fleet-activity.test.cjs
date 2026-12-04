@@ -154,3 +154,51 @@ test('scan outcomes follow the signal sequence across role changes and report re
   assert.equal(report.feeRaw, '10100');
   assert.equal(report.feeTransactions, 2);
 });
+
+test('scan breakdowns count attempts and positive drops and keep legacy rarity unknown', () => {
+  const signal = (action, sequence, scanPatternId) => activity(action, {
+    accounts: { scanSignal: 'signal' }, parameters: { expectedSequence: String(sequence), scanPatternId },
+  });
+  const sequence = (start, pattern) => [
+    signal('DetectSignal', start, pattern), signal('ResolveSignal', start + 1),
+    signal('RecoverSignal', start + 2), signal('AcknowledgeScanResult', start + 3),
+  ];
+  const rows = transactions([
+    ...sequence(20, 1), ...sequence(24, 1), ...sequence(28, 0), ...sequence(32, 0), ...sequence(36, 0),
+    signal('DetectSignal', 40, 0), signal('ResolveSignal', 41), signal('AcknowledgeScanResult', 42),
+    activity('Scan'),
+  ]);
+  rows[0].time = rows[1].time = '2026-12-02T23:59:00Z';
+  const { scans, awards } = projectFleetActivity(rows);
+  assert.deepEqual(awards.map(({ status, patternId }) => [status, patternId]), [
+    ['recovered', 1], ['recovered', 1], ['recovered', 0], ['recovered', 0], ['recovered', 0], ['no-contact', 0],
+  ]);
+  const receipts = new Map([
+    ['tx-2:0:outer', { cargoId: 7, quantity: '9007199254740993', rarity: 'Rare' }],
+    ['tx-6:0:outer', { cargoId: 8, quantity: '3', rarity: 'Anomalous' }],
+    ['tx-10:0:outer', { cargoId: 7, quantity: '27' }],
+    ['tx-14:0:outer', { cargoId: 8, quantity: '0', rarity: 'Legendary' }],
+  ]);
+  const xpAwards = awards.map((award, i) => ({
+    ...award, xpRequestedNano: i === 0 ? '20879808810' : null, xpAwarded: i === 0 ? '20' : null,
+  }));
+  const report = scanningReport({
+    scans, receipts, xpAwards, checkedAt: time,
+    resources: { 7: 'Fuel', 8: 'Electronics' }, patternNames: { 0: 'Broad Spectrum', 1: 'Focused Array' },
+  }, '["fleet","first"]', Date.parse(time), 7);
+  const [all, focused, broad, unknown] = report.breakdowns;
+  assert.equal(report.total, 7);
+  assert.deepEqual([focused.label, focused.attempts, focused.attemptShare], ['Focused Array', 2, 2 / 7]);
+  assert.deepEqual([broad.label, broad.attempts, broad.attemptShare], ['Broad Spectrum', 4, 4 / 7]);
+  assert.deepEqual([unknown.label, unknown.attempts], ['Unknown pattern', 1]);
+  assert.deepEqual([all.recoveries, all.verifiedReceipts], [5, 4]);
+  assert.deepEqual(all.rarities.filter(r => r.count).map(r => [r.label, r.count, r.share]), [
+    ['Rare', 1, 0.5], ['Anomalous', 1, 0.5], ['Unknown', 1, null],
+  ]);
+  assert.equal(broad.rarities.find(r => r.label === 'Legendary').count, 0);
+  assert.deepEqual(focused.rows.at(-1).stacks[0], {
+    rarity: 'Rare', count: 1, items: [{ label: 'Fuel', quantity: '9007199254740993' }],
+  });
+  assert.equal(focused.rows.at(-2).requested, null);
+  assert.deepEqual([focused.rows.at(-1).requested, focused.rows.at(-1).awarded], ['20.87980881', '20']);
+});

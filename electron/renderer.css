@@ -1332,6 +1332,48 @@ select:focus {
   border-top: 1px solid rgba(77, 89, 98, 0.45);
 }
 
+#c4-scan-loot-chart { grid-column: span 2; }
+#c4-scan-loot-chart .resource-card-header { flex-wrap: wrap; }
+
+.c4-scan-pattern-filter, .c4-scan-xp-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.c4-scan-pattern-filter select { min-width: 0; max-width: 100%; }
+.c4-scan-table { width: 100%; border-collapse: collapse; }
+.c4-scan-table th, .c4-scan-table td { padding: 6px 4px; text-align: right; }
+.c4-scan-table tr { border-bottom: 1px solid var(--border); }
+.c4-scan-table :is(th, td):first-child { text-align: left; }
+.c4-scan-table th { font-size: 12px; color: var(--muted); }
+.c4-scan-rarity-key, .c4-scan-xp-legend span::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  background: var(--scan-color);
+}
+
+.c4-scan-xp-requested { --scan-color: #b7a3d8; }
+.c4-scan-xp-awarded { --scan-color: #75bff0; }
+#c4-scan-xp-bars .resource-chart-bar { gap: 1px; }
+#c4-scan-drop-bars .resource-chart-bar { flex-direction: column-reverse; }
+:is(#c4-scan-xp-bars, #c4-scan-drop-bars) .resource-chart-fill {
+  min-height: 0;
+  flex-shrink: 0;
+  background: var(--scan-color, var(--muted));
+}
+#c4-scan-drop-bars .resource-chart-fill { border-radius: 0; }
+
+@media (max-width: 1050px) {
+  .scanning-chart-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 .resource-chart-bars {
   display: grid;
   grid-template-columns: 32px repeat(30, minmax(4px, 1fr));
