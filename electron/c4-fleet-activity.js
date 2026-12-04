@@ -135,6 +135,7 @@ function cargoDelivery(lots, event) {
 function projectFleetActivity(transactions, { onRoleEvidence } = {}) {
   const roles = new Map();
   const lifetimes = new Map();
+  const lastDisband = new Map();
   const changes = [];
   const scans = [];
   for (const tx of transactions) {
@@ -149,6 +150,7 @@ function projectFleetActivity(transactions, { onRoleEvidence } = {}) {
       if (action === 'DisbandFleet') {
         roles.delete(fleetAddress);
         lifetimes.delete(fleetAddress);
+        lastDisband.set(fleetAddress, `${tx.signature}:${event.instructionIndex ?? 0}:${event.innerIndex ?? 'outer'}`);
         continue;
       }
 
@@ -159,7 +161,7 @@ function projectFleetActivity(transactions, { onRoleEvidence } = {}) {
           creationSignature,
           // A successful observed action remains evidence even if the import
           // does not contain this fleet's creation. Never invent a creation.
-          lifetimeId: creationSignature ?? `observed:${tx.signature}:${event.instructionIndex ?? 0}:${event.innerIndex ?? 'outer'}`,
+          lifetimeId: creationSignature ?? `observed:${lastDisband.get(fleetAddress) ?? 'first'}`,
           observedFromSlot: tx.slot,
           cargo: new Map(),
         });

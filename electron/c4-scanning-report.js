@@ -1,9 +1,10 @@
 const DAY_MS = 86_400_000;
+const PTR_LAUNCH_DAY = Date.UTC(2026, 10, 21);
 
 function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {} }, requestedFleet = '', now = Date.now(), period = 30) {
-  const range = [7, 14, 30].includes(Number(period)) ? Number(period) : 30;
+  const range = period === 'launch' ? period : [7, 14, 30].includes(Number(period)) ? Number(period) : 30;
   const today = Math.floor(now / DAY_MS) * DAY_MS;
-  const cutoff = today - (range - 1) * DAY_MS;
+  const cutoff = range === 'launch' ? PTR_LAUNCH_DAY : today - (range - 1) * DAY_MS;
   const dateLabel = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', timeZone: 'UTC' });
   const days = new Map();
   const fleets = new Map();
@@ -11,7 +12,7 @@ function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {}
 
   for (const event of scans) {
     const time = Date.parse(event.time);
-    if (!Number.isFinite(time) || time < today - 29 * DAY_MS || time > now) continue;
+    if (!Number.isFinite(time) || time < Math.min(cutoff, today - 29 * DAY_MS) || time > now) continue;
     const value = JSON.stringify([event.fleetAddress, event.lifetimeId]);
     if (!fleets.has(value)) {
       fleets.set(value, {
@@ -22,7 +23,15 @@ function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {}
     if (time >= cutoff) events.push({ event, value, day: Math.floor(time / DAY_MS) * DAY_MS });
   }
 
-  const selectedFleet = fleets.has(requestedFleet) ? requestedFleet : '';
+  let selectedFleet = fleets.has(requestedFleet) ? requestedFleet : '';
+  if (!selectedFleet && requestedFleet) {
+    // Older pages can reveal a creation transaction and replace the observed lifetime ID.
+    try {
+      const [address, lifetime] = JSON.parse(requestedFleet);
+      const matches = [...fleets.keys()].filter(value => JSON.parse(value)[0] === address);
+      if (lifetime?.startsWith('observed:') && matches.length === 1) [selectedFleet] = matches;
+    } catch { /* A missing or malformed filter falls back to all fleets. */ }
+  }
   const labels = new Map();
   for (const { label } of fleets.values()) labels.set(label, (labels.get(label) ?? 0) + 1);
 
@@ -74,7 +83,8 @@ function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {}
     }
   }
   return {
-    ok: true, scanActivity: true, checkedAt, period: range, days: dailyRows, selectedFleet,
+    ok: true, scanActivity: true, checkedAt, period: range, periodLabel: range === 'launch' ? 'Since PTR 3.2 launch' : `Last ${range} days`,
+    cutoff, days: dailyRows, selectedFleet,
     total, completed, hits, misses, recoveries, failures, verifiedReceipts,
     hitRate: hits + misses ? hits / (hits + misses) : null,
     feeRaw: feeRaw.toString(), feeTransactions,

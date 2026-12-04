@@ -34,6 +34,10 @@ class PtrStore {
         profile TEXT NOT NULL, signal TEXT NOT NULL, state TEXT NOT NULL,
         PRIMARY KEY (profile, signal)
       );
+      CREATE TABLE IF NOT EXISTS scan_receipt_observation (
+        profile TEXT NOT NULL, witness TEXT NOT NULL, observation TEXT NOT NULL,
+        PRIMARY KEY (profile, witness)
+      );
     `);
     const fleetColumns = this.db.prepare('PRAGMA table_info(fleet)').all();
     if (!fleetColumns.some(column => column.name === 'label')) {
@@ -143,6 +147,16 @@ class PtrStore {
     });
   }
 
+  scanReceiptObservations(profile) {
+    return new Map(this.db.prepare('SELECT witness, observation FROM scan_receipt_observation WHERE profile = ?').all(profile)
+      .map(row => [row.witness, JSON.parse(row.observation)]));
+  }
+
+  saveScanReceiptObservation(profile, witness, observation) {
+    return this.db.prepare('INSERT OR IGNORE INTO scan_receipt_observation VALUES (?, ?, ?)')
+      .run(profile, witness, JSON.stringify(observation)).changes > 0;
+  }
+
   scanSyncStates(profile) {
     return new Map(this.db.prepare('SELECT signal, state FROM scan_sync WHERE profile = ?').all(profile)
       .map(row => [row.signal, JSON.parse(row.state)]));
@@ -167,6 +181,18 @@ class PtrStore {
       SELECT signature, slot, block_index, decoded FROM chain_transaction
       WHERE profile = ? AND signature IN (${signatures.map(() => '?').join(', ')})
     `).all(profile, ...signatures).map(row => ({ ...row, decoded: JSON.parse(row.decoded) }));
+  }
+
+  findScanTransactions(profile, signatures) {
+    const archived = this.findTransactions(profile, signatures);
+    const known = new Set(archived.map(row => row.signature));
+    const missing = signatures.filter(signature => !known.has(signature));
+    if (!missing.length) return archived;
+    const cached = this.db.prepare(`
+      SELECT signature, slot, block_index, decoded FROM scan_history
+      WHERE profile = ? AND signature IN (${missing.map(() => '?').join(', ')})
+    `).all(profile, ...missing).map(row => ({ ...row, decoded: JSON.parse(row.decoded) }));
+    return [...archived, ...cached];
   }
 
   close() {

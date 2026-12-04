@@ -207,6 +207,7 @@ test('scan history discovers scanner accounts and backfills without advancing th
   const history = Array.from({ length: 60 }, (_, i) => ({
     signature: 'scan-' + i, slot: PTR_START_SLOT + 100 - i, blockTime: cutoff - i * 60, err: null,
   }));
+  history.push({ signature: 'previous-ptr', slot: PTR_START_SLOT - 1, blockTime: cutoff - 61 * 60, err: null });
   const addresses = [scanner, offlineScanner];
   const requested = [];
   const rpc = {
@@ -244,8 +245,55 @@ test('scan history discovers scanner accounts and backfills without advancing th
   assert.equal(second.failures, 1);
   assert.equal(second.states.get(signal).head, 'new-scan');
   assert.equal(second.states.get(signal).olderBefore, null);
-  assert.equal(store.scanHistory(profile).length, history.length);
+  assert.equal(second.states.get(signal).launchHistory, true);
+  assert.equal(store.scanHistory(profile).length, history.length - 1);
   assert.deepEqual(store.history(profile), []);
   assert.equal(store.checkedAt(profile), archiveTime);
   assert.equal(store.fleets(profile).find(row => row.address === fleet).cursor, 'unreachable-cursor');
+});
+
+test('WebSocket captures finalized scan loot before acknowledgement and binds it to the matching recovery', async t => {
+  const { createScanReceiptReader, createScanReceiptWatcher } = await import('../electron/c4-scanning-receipts.mjs');
+  const { ZINK_PTR_GAME_ADDRESS } = await import('@aephia/atlas-kit/client');
+  const store = new PtrStore(':memory:');
+  const socket = new EventTarget();
+  let subscription;
+  socket.send = data => { subscription = JSON.parse(data); };
+  socket.close = () => {};
+  const watcher = createScanReceiptWatcher(store, 'wss://example.test', { connect: () => socket });
+  t.after(() => { watcher.dispose(); store.close(); });
+  const signal = key(8);
+  const event = data => socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(data) }));
+  watcher.watch(profile);
+  socket.dispatchEvent(new Event('open'));
+  assert.equal(subscription.method, 'programSubscribe');
+  assert.equal(subscription.params[1].commitment, 'finalized');
+  event({ id: 1, result: 41 });
+  assert.equal(watcher.status(), 'watching');
+  const empty = sage.getScanSignalDecoder().decode(Buffer.alloc(544));
+  const account = {
+    owner: sageProgram,
+    data: [Buffer.from(sage.getScanSignalEncoder().encode({
+      ...empty, gameId: ZINK_PTR_GAME_ADDRESS, ownerProfile: profile, fleet, status: 4, sequence: 25n,
+      commitSlot: BigInt(PTR_START_SLOT + 12), cargoId: 7, acceptedQuantity: 42n,
+    })).toString('base64'), 'base64'],
+  };
+  const publish = () => event({
+    method: 'programNotification', params: { subscription: 41, result: {
+      context: { slot: PTR_START_SLOT + 17 }, value: { pubkey: signal, account },
+    } },
+  });
+  publish();
+  publish();
+  assert.equal(watcher.revision(profile), 1);
+  assert.equal(store.scanReceiptObservations(profile).size, 1);
+  const receipt = { signal, sequence: '25', attemptSlot: PTR_START_SLOT + 12 };
+  const recovery = { id: 'real', kind: 'recovery', slot: PTR_START_SLOT + 17, fleetAddress: fleet, receipt, receiptCleared: true };
+  const wrong = { ...recovery, id: 'wrong', receipt: { ...receipt, attemptSlot: PTR_START_SLOT + 13 } };
+  const tooLate = { ...recovery, id: 'later', slot: recovery.slot + 1 };
+  let rereads = 0;
+  const read = createScanReceiptReader(store, { async call() { rereads += 1; } });
+  assert.deepEqual([...await read(profile, [recovery, wrong, tooLate])], [['real', { cargoId: 7, quantity: '42' }]]);
+  assert.equal(rereads, 0);
+  assert.equal(store.scanReceiptObservations(key(12)).size, 0);
 });

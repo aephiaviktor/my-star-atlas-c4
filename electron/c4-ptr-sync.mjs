@@ -4,7 +4,7 @@ import { ZINK_PTR_GAME_ADDRESS, ZINK_PTR_PROGRAM_ADDRESSES } from '@aephia/atlas
 import { decodeRecord } from './c4-decoder.mjs';
 import { projectFleetActivity } from './c4-fleet-activity.js';
 import { createRecentFleetRoles } from './c4-recent-fleet-roles.mjs';
-import { createScanReceiptReader } from './c4-scanning-receipts.mjs';
+import { createScanReceiptReader, createScanReceiptWatcher } from './c4-scanning-receipts.mjs';
 import { createScanningSync } from './c4-scanning-sync.mjs';
 
 export const PTR_START_SLOT = 69_275_841;
@@ -237,6 +237,7 @@ export function createPtrSync(store, { rpc = createPtrRpc() } = {}) {
   const activityByProfile = new Map();
   const scanActivityByProfile = new Map();
   const readScanReceipts = createScanReceiptReader(store, rpc);
+  const receiptWatcher = createScanReceiptWatcher(store, PTR_RPC_URL.replace(/^https:/, 'wss:'));
   const syncScanning = createScanningSync(store, {
     rpc, decodeEvidence, discoverFleets, commitment: COMMITMENT, startSlot: PTR_START_SLOT, batchSize: TRANSACTION_BATCH_SIZE,
   });
@@ -288,11 +289,13 @@ export function createPtrSync(store, { rpc = createPtrRpc() } = {}) {
       }
       return activityByProfile.get(owner);
     },
-    async readScanningActivity(profile, options) {
+    async readScanningActivity(profile, options = {}) {
       const owner = address(profile);
-      const scanSync = await syncScanning(owner, options);
-      const archivedAt = store.checkedAt(owner);
       const cached = scanActivityByProfile.get(owner);
+      const revision = receiptWatcher.revision(owner);
+      const refreshHead = !options.backfill && revision > (cached?.receiptRevision ?? 0);
+      const scanSync = await syncScanning(owner, { ...options, force: options.force || refreshHead });
+      const archivedAt = store.checkedAt(owner);
       if (cached?.scanSync === scanSync && cached.archivedAt === archivedAt) return cached;
       const bySignature = new Map(store.scanHistory(owner).map(row => [row.signature, row]));
       for (const row of store.history(owner)) {
@@ -305,11 +308,15 @@ export function createPtrSync(store, { rpc = createPtrRpc() } = {}) {
       const { transactions } = projectFleetHistory(store, owner, history);
       const checkedAt = [archivedAt, scanSync.checkedAt, ...[...scanSync.states.values()].map(state => state.checkedAt)]
         .filter(Boolean).sort().at(-1);
-      const result = { scans: projectFleetActivity(transactions).scans, checkedAt, scanSync, archivedAt };
+      const receiptRevision = options.backfill ? cached?.receiptRevision : revision;
+      const result = { scans: projectFleetActivity(transactions).scans, checkedAt, scanSync, archivedAt, receiptRevision };
       scanActivityByProfile.set(owner, result);
       return result;
     },
     readScanReceipts,
+    watchScanReceipts(profile) { receiptWatcher.watch(profile ? address(profile) : null); },
+    scanReceiptStatus: receiptWatcher.status,
+    dispose() { receiptWatcher.dispose(); },
     recentFleetRoles(profile, fleets, archivedRoles, { refresh = false, force = false } = {}) {
       const owner = address(profile);
       return refresh || force

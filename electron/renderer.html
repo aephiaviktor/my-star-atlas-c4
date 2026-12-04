@@ -145,9 +145,10 @@
               <label class="activity-filter" id="scanning-period-control" style="display: none">
                 <span>Period</span>
                 <select id="scanning-period" aria-label="Scanning date range">
+                  <option value="launch" selected>Since PTR 3.2 launch</option>
                   <option value="7">Last 7 days</option>
                   <option value="14">Last 14 days</option>
-                  <option value="30" selected>Last 30 days</option>
+                  <option value="30">Last 30 days</option>
                 </select>
               </label>
               <span id="scanning-fleet-note" class="activity-filter-note">Last 30 days</span>
@@ -193,6 +194,7 @@
                     <span id="c4-scan-loot-coverage" class="resource-card-total"></span>
                   </div>
                   <div id="c4-scan-loot-items"></div>
+                  <small id="c4-scan-loot-capture" class="activity-filter-note"></small>
                 </section>
               </div>
             </section>
@@ -367,9 +369,10 @@
                 <label class="activity-filter" id="consumption-scanning-period-control" style="display: none">
                   <span>Period</span>
                   <select id="consumption-scanning-period" aria-label="Scanning consumption date range">
+                    <option value="launch" selected>Since PTR 3.2 launch</option>
                     <option value="7">Last 7 days</option>
                     <option value="14">Last 14 days</option>
-                    <option value="30" selected>Last 30 days</option>
+                    <option value="30">Last 30 days</option>
                   </select>
                 </label>
                 <span id="consumption-scanning-filter-note" class="activity-filter-note">Last 30 days</span>

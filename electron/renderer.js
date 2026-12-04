@@ -2362,6 +2362,7 @@ function renderScanningBars(days, unit, minimumHeight = 0) {
   const maxValue = Math.max(...days.map(day => Number(day.value) || 0), 1);
   sduChartBars.textContent = '';
   sduChartBars.style.gridTemplateColumns = `32px repeat(${days.length}, minmax(4px, 1fr))`;
+  sduChartBars.style.overflowX = days.length > 30 ? 'auto' : '';
   sduChartBars.appendChild(createYAxis(maxValue));
 
   for (const day of days) {
@@ -2380,7 +2381,7 @@ function renderScanningBars(days, unit, minimumHeight = 0) {
 }
 
 function renderC4ScanActivity(result) {
-  const { checkedAt, days, recoveries, total, warning, hits, misses, completed, hitRate, failures, verifiedReceipts, loot, period } = result;
+  const { checkedAt, days, recoveries, total, warning, hits, misses, completed, hitRate, failures, verifiedReceipts, loot, periodLabel } = result;
   if (!checkedAt) {
     renderSduEmpty(warning || 'Select Refresh data to import C4 transactions.');
     return;
@@ -2398,11 +2399,13 @@ function renderC4ScanActivity(result) {
   setText(sduDaysActiveValue, formatWholeNumber(failures));
   setText(sduDaysActiveNote, 'Excluded from scan attempts');
   setText(sduChartTotal, formatWholeNumber(total));
-  setText(scanningFleetNote, warning || `Last ${period} days · UTC`);
-  sduChartBars.setAttribute('aria-label', `Daily scan attempts over the last ${period} days`);
+  setText(scanningFleetNote, warning || `${periodLabel} · UTC`);
+  sduChartBars.setAttribute('aria-label', `Daily scan attempts · ${periodLabel}`);
 
   document.querySelector('#c4-scan-loot').hidden = false;
   setText(document.querySelector('#c4-scan-loot-coverage'), `${verifiedReceipts} of ${recoveries} recovery receipts verified`);
+  setText(document.querySelector('#c4-scan-loot-capture'), result.lootCapture === 'watching'
+    ? 'Capturing finalized recovery receipts while the app is open.' : 'Connecting to the live recovery receipt stream…');
   const items = document.querySelector('#c4-scan-loot-items');
   items.replaceChildren();
   if (loot.length) {
@@ -2419,7 +2422,7 @@ function renderC4ScanActivity(result) {
   } else {
     const empty = document.createElement('div');
     empty.className = 'chart-empty';
-    empty.textContent = recoveries > verifiedReceipts ? 'Loot quantities unavailable for the recorded recoveries.'
+    empty.textContent = recoveries > verifiedReceipts ? 'No receipts were captured before these recoveries were cleared.'
       : recoveries ? 'Verified receipts contain no received loot.' : 'No recoveries in the selected period.';
     items.appendChild(empty);
   }
@@ -3427,14 +3430,14 @@ function renderConsScanning(result) {
 }
 
 function renderC4ScanFees(result) {
-  const { checkedAt, period, warning, fleets, selectedFleet, days, feeRaw, feeTransactions } = result;
+  const { checkedAt, periodLabel, warning, fleets, selectedFleet, days, feeRaw, feeTransactions } = result;
   if (!checkedAt) {
     renderConsScanningEmpty(warning || 'Select Refresh data to import C4 transactions.');
     return;
   }
   selectedConsScanningFleet = updateSelectOptions(consScanningFleetFilter, fleets, selectedFleet, 'All Fleets');
   const total = new Intl.NumberFormat(undefined, { maximumFractionDigits: 9 }).format(Number(feeRaw) / 1e9) + ' ZINK';
-  setText(consScanningFilterNote, warning || `Last ${period} days · UTC`);
+  setText(consScanningFilterNote, warning || `${periodLabel} · UTC`);
   setText(consScanningTotalValue, feeTransactions ? total : '--');
   setText(consScanningTotalNote, `Synced ${formatCheckedAt(checkedAt)}`);
   setText(consScanningAvgValue, formatWholeNumber(feeTransactions));
@@ -3453,7 +3456,7 @@ function renderC4ScanFees(result) {
   }
   const card = createConsumptionBarCard({
     label: 'Daily Fees (nZINK)', days: days.map(day => ({ ...day, value: day.feeRaw })),
-  }, 0, { headerRight: total, period });
+  }, 0, { headerRight: total, periodLabel });
   consScanningChartGrid.replaceChildren(card);
 }
 
@@ -3483,6 +3486,8 @@ function isActiveConsumptionScanningContext(key, generation) {
 
 async function refreshConsScanning({
   force = false,
+  backfill = false,
+  quiet = false,
   settings = latestSettings || getFormPayload(),
   starbaseFilter = selectedConsScanningStarbase,
   fleetFilter = selectedConsScanningFleet,
@@ -3494,14 +3499,18 @@ async function refreshConsScanning({
     }
     const context = getRefreshContext({ fleetFilter, period: consScanningPeriod.value });
     const request = requestGuard.begin('consumption:scanning', context);
-    const isCurrent = () => currentSection === 'production' && currentSubtab === 'consumption'
-      && currentConsumptionSubtab === 'scanning'
+    const isVisible = () => currentSection === 'production' && currentSubtab === 'consumption'
+      && currentConsumptionSubtab === 'scanning' && getActivePlayerProfile() === context.playerProfile;
+    const isCurrent = () => isVisible()
       && requestGuard.isCurrent(request, getRefreshContext({ fleetFilter: selectedConsScanningFleet, period: consScanningPeriod.value }));
-    setText(consScanningFilterNote, 'Loading on-chain scan history…');
+    if (!quiet) setText(consScanningFilterNote, 'Loading on-chain scan history…');
     try {
-      const result = await api.getDailyConsumptionScanning({ faction: context.faction, fleetFilter, force, period: context.period });
+      const result = await api.getDailyConsumptionScanning({ faction: context.faction, fleetFilter, force, backfill, period: context.period });
       if (!isCurrent()) return;
-      if (result?.ok) renderConsScanning(result);
+      if (result?.ok) {
+        renderConsScanning(result);
+        continueScanningHistory(result, isVisible, refreshConsScanning);
+      }
       else renderConsScanningEmpty(result?.error || 'C4 data unavailable');
     } catch (error) {
       if (isCurrent()) renderConsScanningEmpty(error.message);
@@ -5086,8 +5095,11 @@ function createConsumptionBarCard(asset, fallbackIndex, options = {}) {
 
   const bars = document.createElement('div');
   bars.className = 'resource-chart-bars';
-  bars.setAttribute('aria-label', `${asset.label} ${actionLabel} over the last ${options.period ?? 30} days`);
-  if (options.period) bars.style.gridTemplateColumns = `32px repeat(${asset.days.length}, minmax(4px, 1fr))`;
+  bars.setAttribute('aria-label', `${asset.label} ${actionLabel} · ${options.periodLabel ?? 'Last 30 days'}`);
+  if (options.periodLabel) {
+    bars.style.gridTemplateColumns = `32px repeat(${asset.days.length}, minmax(4px, 1fr))`;
+    if (asset.days.length > 30) bars.style.overflowX = 'auto';
+  }
   bars.appendChild(createYAxis(maxValue));
   for (const day of asset.days) {
     const value = Number(day.value) || 0;
@@ -5218,7 +5230,16 @@ function formatInfluxFailure(error) {
   return 'Influx request failed';
 }
 
-async function refreshDailySdu({ force = false } = {}) {
+let scanBackfillTimer;
+function continueScanningHistory(result, isCurrent, refresh) {
+  clearTimeout(scanBackfillTimer);
+  const delay = result.needsBackfill ? (result.retryBackfill ? 30_000 : 1500) : 60_000;
+  scanBackfillTimer = setTimeout(() => {
+    if (isCurrent()) void refresh({ backfill: result.needsBackfill, quiet: true });
+  }, delay);
+}
+
+async function refreshDailySdu({ force = false, backfill = false, quiet = false } = {}) {
   if (api.ptrTransactions) {
     if (!getActivePlayerProfile()) {
       renderSduEmpty('Configure a C4 player profile in Settings');
@@ -5226,12 +5247,18 @@ async function refreshDailySdu({ force = false } = {}) {
     }
     const context = getRefreshContext({ fleetFilter: selectedScanningFleet, period: scanningPeriod.value });
     const request = requestGuard.begin('scanning:daily', context);
-    const isCurrent = () => requestGuard.isCurrent(request, getRefreshContext({ fleetFilter: selectedScanningFleet, period: scanningPeriod.value }));
-    setText(scanningFleetNote, 'Loading on-chain scan history…');
+    const isVisible = () => currentSection === 'production' && currentSubtab === 'scanning'
+      && getActivePlayerProfile() === context.playerProfile;
+    const isCurrent = () => isVisible()
+      && requestGuard.isCurrent(request, getRefreshContext({ fleetFilter: selectedScanningFleet, period: scanningPeriod.value }));
+    if (!quiet) setText(scanningFleetNote, 'Loading on-chain scan history…');
     try {
-      const result = await api.getDailySdu({ faction: context.faction, fleetFilter: context.fleetFilter, force, period: context.period });
+      const result = await api.getDailySdu({ faction: context.faction, fleetFilter: context.fleetFilter, force, backfill, period: context.period });
       if (!isCurrent()) return;
-      if (result?.ok) renderSduChart(result);
+      if (result?.ok) {
+        renderSduChart(result);
+        continueScanningHistory(result, isVisible, refreshDailySdu);
+      }
       else renderSduEmpty(result?.error || 'C4 data unavailable');
     } catch (error) {
       if (isCurrent()) renderSduEmpty(error.message);

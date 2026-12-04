@@ -35,9 +35,24 @@ if (!app.requestSingleInstanceLock()) {
       decryptString: value => safeStorage.decryptString(value),
     }));
     handle('settings:get', () => settings.get());
-    handle('settings:save', input => settings.save(input));
     let ptrStore, ptrSyncPromise, referencePromise;
+    let ptrSync, stopping = false;
+    async function watchScanReceipts(saved) {
+      const profile = saved.playerProfiles?.[saved.faction];
+      if (stopping || (!profile && !ptrSyncPromise)) return;
+      const ptr = await getPtrSync();
+      if (!stopping) ptr.watchScanReceipts(profile);
+    }
+    const watchReceipts = saved => watchScanReceipts(saved).catch(() => {});
+    handle('settings:save', async input => {
+      const saved = await settings.save(input);
+      void watchReceipts(saved);
+      return saved;
+    });
+    void settings.get().then(watchReceipts).catch(() => {});
     app.on('will-quit', () => {
+      stopping = true;
+      ptrSync?.dispose();
       ptrStore?.close();
       void referencePromise?.then(references => references.dispose()).catch(() => {});
     });
@@ -45,7 +60,7 @@ if (!app.requestSingleInstanceLock()) {
       ptrSyncPromise ??= import('./c4-ptr-sync.mjs').then(({ createPtrSync }) => {
         const { PtrStore } = require('./c4-ptr-store');
         ptrStore = new PtrStore(path.join(app.getPath('userData'), 'ptr32-onchain.sqlite'));
-        return createPtrSync(ptrStore);
+        return (ptrSync = createPtrSync(ptrStore));
       }).catch(error => { ptrSyncPromise = undefined; throw error; });
       return ptrSyncPromise;
     }
@@ -180,7 +195,9 @@ if (!app.requestSingleInstanceLock()) {
       if (!profile) return { ok: false, error: 'Configure a C4 player profile' };
       try {
         const ptr = await getPtrSync();
-        const activity = await ptr.readScanningActivity(profile, { force: options.force === true });
+        const activity = await ptr.readScanningActivity(profile, {
+          force: options.force === true, backfill: options.backfill === true,
+        });
         let receipts, resources;
         if (includeLoot) {
           receipts = await ptr.readScanReceipts(profile, activity.scans);
@@ -190,13 +207,14 @@ if (!app.requestSingleInstanceLock()) {
         }
         const now = Date.now();
         const report = scanningReport({ ...activity, receipts, resources }, options.fleetFilter, now, options.period);
-        const cutoff = (Math.floor(now / 86_400_000) - report.period + 1) * 86_400_000;
         const coverage = [...activity.scanSync.states.values()];
         const incomplete = coverage.some(state => state.newerBefore ||
-          (state.olderBefore && (state.oldestAt == null || state.oldestAt > cutoff)));
-        const warning = activity.scanSync.failures ? 'Scan history refresh was incomplete. Showing imported activity.'
-          : incomplete ? 'Showing partial scan history. Refresh data to load earlier scans.' : null;
-        return { ...report, warning };
+          (!state.launchHistory && (state.oldestAt == null || state.oldestAt > report.cutoff)));
+        const needsBackfill = Boolean(activity.scanSync.failures || coverage.some(state => state.newerBefore || !state.launchHistory));
+        const retryBackfill = Boolean(activity.scanSync.failures);
+        const warning = retryBackfill ? 'Scan history import paused. Retrying automatically.'
+          : incomplete ? 'Importing earlier scans automatically. Totals are partial.' : null;
+        return { ...report, warning, needsBackfill, retryBackfill, lootCapture: ptr.scanReceiptStatus() };
       } catch (error) {
         return { ok: false, error: error.message };
       }
