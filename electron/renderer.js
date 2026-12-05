@@ -2409,6 +2409,7 @@ function renderScanStatRows(tbody, rows) {
 
 function resetScanBarChart(chart, count, max, emptyMessage) {
   chart.replaceChildren();
+  chart.style.setProperty('--scan-day-count', max == null ? 1 : count);
   if (max == null) {
     const empty = document.createElement('div');
     empty.className = 'chart-empty';
@@ -2416,8 +2417,6 @@ function resetScanBarChart(chart, count, max, emptyMessage) {
     chart.append(empty);
     return;
   }
-  chart.style.gridTemplateColumns = `32px repeat(${count}, minmax(9px, 1fr))`;
-  chart.style.overflowX = 'auto';
   chart.append(createYAxis(max));
 }
 

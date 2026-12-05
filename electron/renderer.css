@@ -1361,7 +1361,16 @@ select:focus {
 
 .c4-scan-xp-requested { --scan-color: #b7a3d8; }
 .c4-scan-xp-awarded { --scan-color: #75bff0; }
-#c4-scan-xp-bars .resource-chart-bar { gap: 1px; }
+:is(#c4-scan-xp-bars, #c4-scan-drop-bars) {
+  grid-template-columns: minmax(32px, max-content) repeat(var(--scan-day-count, 1), minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0;
+  height: clamp(200px, 33vh, 300px);
+}
+:is(#c4-scan-xp-bars, #c4-scan-drop-bars) .chart-yaxis { line-height: normal; }
+:is(#c4-scan-xp-bars, #c4-scan-drop-bars) .resource-chart-bar { padding-inline: 5%; }
+#c4-scan-xp-bars .resource-chart-bar { justify-content: space-between; }
+#c4-scan-xp-bars .resource-chart-fill { width: 48%; }
 #c4-scan-drop-bars .resource-chart-bar { flex-direction: column-reverse; }
 :is(#c4-scan-xp-bars, #c4-scan-drop-bars) .resource-chart-fill {
   min-height: 0;
