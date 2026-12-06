@@ -1,138 +1,127 @@
 window.enableC4CraftingUI = () => {
   const panel = document.getElementById('c4-crafting-panel');
-  const buttons = [...panel.querySelectorAll('[data-c4-crafting-source]')];
-  const title = document.getElementById('c4-crafting-title');
+  const source = document.getElementById('c4-crafting-source');
+  const period = document.getElementById('c4-crafting-period');
   const status = document.getElementById('c4-crafting-status');
-  const headings = document.getElementById('c4-crafting-headings');
+  const processingNote = document.getElementById('c4-processing-history-note');
+  const chart = document.getElementById('c4-crafting-chart');
+  const title = document.getElementById('c4-crafting-title');
   const body = document.getElementById('c4-crafting-rows');
-  const habSection = document.getElementById('c4-crafting-habs');
-  const habBody = document.getElementById('c4-crafting-hab-rows');
-  const jobStatus = { scheduled: 'Scheduled', 'in-progress': 'In progress', complete: 'Ready to collect' };
-  const date = value => new Date(value).toLocaleString();
-  let source = 'starbase';
-  let identity;
-  let snapshots = {};
+  const headings = body.closest('table').tHead;
+  const sourceLabels = { starbase: 'Starbase Crafting', hab: 'Crafting Habs' };
+  const dayMs = 86_400_000;
+  let identity, result, error, timer, request;
 
-  const dataset = () => source === 'processing' ? 'processing' : 'crafting';
-  const rateList = rates => rates.map(rate => `${formatDecimal(rate.unitsPerHour)} ${rate.name}`).join('\n') || '—';
+  function render() {
+    const { start, end, label } = C4MiningCharts.miningPeriod(new Date().toISOString(), period.value);
+    const processing = source.value === 'processing';
+    processingNote.hidden = Boolean(source.value && !processing);
+    title.textContent = processing ? 'Claim Stake Processing' : 'Collected Crafting by Recipe';
+    headings.hidden = processing;
+    const summary = new Map();
+    const counts = new Map();
+    let total = 0;
+    for (const entry of result?.collections ?? []) {
+      const time = Date.parse(entry.time);
+      if (time < start || time > end || (source.value && entry.source !== source.value)) continue;
+      const key = JSON.stringify([entry.recipe, entry.source, entry.system]);
+      const row = summary.get(key) ?? { ...entry, count: 0, closedCount: 0 };
+      row.count += 1;
+      if (entry.closed === true) row.closedCount += 1;
+      summary.set(key, row);
+      const day = Math.floor(time / dayMs) * dayMs;
+      counts.set(day, (counts.get(day) ?? 0) + 1);
+      total += 1;
+    }
 
-  function renderRows(target, rows, columns, emptyMessage) {
+    const notes = [label, 'UTC'];
+    if (!processing && (error || result?.warning)) {
+      notes.push('History import paused. Select Refresh data to retry.');
+    } else if (!processing && result?.needsBackfill && !result.catchingUp && result.oldestAt != null && result.oldestAt <= start) {
+      notes.push('Importing older crafting history…');
+    } else if (!processing && (result?.needsBackfill || request)) {
+      notes.push('Importing crafting history… Totals may be partial.');
+    }
+    status.textContent = notes.join(' · ');
+    status.title = error ?? result?.warning ?? '';
+    chart.replaceChildren();
+    if (total) {
+      const days = [];
+      for (let day = Math.floor(start / dayMs) * dayMs; day <= end; day += dayMs) {
+        days.push({ label: new Date(day).toISOString().slice(0, 10) + ' UTC', value: counts.get(day) ?? 0 });
+      }
+      chart.append(createMiningDailyBarCard({ resource: 'Crafting Collections per Day', total, days, periodLabel: label }));
+    }
+
+    const rows = [...summary.values()].sort((a, b) => b.count - a.count);
+    body.replaceChildren(...rows.map(entry => {
+      const row = document.createElement('tr');
+      row.append(...[
+        result.recipeNames?.[entry.recipe] ?? entry.recipe, sourceLabels[entry.source],
+        result.systemNames?.[entry.system] ?? entry.system,
+        formatWholeNumber(entry.count), formatWholeNumber(entry.closedCount),
+      ].map(createTextCell));
+      return row;
+    }));
     if (!rows.length) {
       const row = document.createElement('tr');
       row.className = 'empty-row';
-      const cell = createTextCell(emptyMessage);
-      cell.colSpan = columns;
+      const cell = createTextCell(processing ? 'Historical Claim Stake processing totals are unavailable.'
+        : result && !result.needsBackfill ? 'No confirmed collections in this period.'
+          : 'No collections imported for this selection yet.');
+      cell.colSpan = 5;
       row.append(cell);
-      target.replaceChildren(row);
-      return;
-    }
-    target.replaceChildren(...rows.map(values => {
-      const row = document.createElement('tr');
-      row.append(...values.map(createTextCell));
-      return row;
-    }));
-  }
-
-  function render() {
-    if (identity !== JSON.stringify(getRefreshContext())) return;
-    const snapshot = snapshots[dataset()];
-    const result = snapshot?.result;
-    const processing = source === 'processing';
-    const hab = source === 'hab';
-    let rows = [];
-    let empty = processing ? 'No installed Claim Stake processors found.' : 'No open crafting jobs found.';
-    const notes = [];
-    if (processing) {
-      title.textContent = 'Installed Processors';
-      notes.push('Configured inputs and outputs per hour at full operation.');
-      if (result?.stakes) {
-        rows = result.stakes.flatMap(stake => (stake.processors ?? []).map(processor => [
-          C4ClaimStakeNames.displayName(stake), [stake.planet, stake.system].filter(Boolean).join(' · '),
-          `${formatWholeNumber(processor.quantity)} × ${processor.name}`, rateList(processor.inputs),
-          rateList(processor.outputs), stake.status,
-        ]));
-        if (result.stakes.some(stake => stake.processors == null)) {
-          notes.push('Some Claim Stake processor data is unavailable.');
-          empty = 'No processor data available for this snapshot.';
-        }
-      }
-    } else {
-      title.textContent = hab ? 'Current Crafting Hab Jobs' : 'Current Starbase Jobs';
-      const habsByAddress = new Map((result?.habs ?? []).map(item => [item.key, item]));
-      rows = (result?.jobs ?? []).filter(job => Boolean(job.hab) === hab).map(job => [
-        job.recipe, ...(hab ? [habsByAddress.get(job.hab)?.name ?? job.hab] : []), job.system,
-        job.batches == null ? '—' : BigInt(job.batches).toLocaleString(), job.crew?.toLocaleString() ?? '—',
-        jobStatus[job.state], job.endsAt > 0 ? date(job.endsAt) : '—',
-      ]);
-      empty = result?.jobsError ? 'Crafting jobs could not be loaded.' : empty;
-    }
-    const columns = processing ? ['Claim Stake', 'Location', 'Processor', 'Inputs / hour', 'Outputs / hour', 'Status']
-      : ['Recipe', ...(hab ? ['Crafting Hab'] : []), hab ? 'System' : 'Starbase', 'Batches', 'Crew', 'Status', 'Ends'];
-    headings.replaceChildren(...columns.map(label => {
-      const th = document.createElement('th');
-      th.scope = 'col';
-      th.textContent = label;
-      return th;
-    }));
-
-    if (!result) empty = snapshot?.error ?? (snapshot?.loading ? 'Loading from z.ink…' : 'Awaiting C4 data');
-    if (snapshot?.loading && result) notes.push('Refreshing…');
-    if (result?.checkedAt) notes.push(`Snapshot ${date(result.checkedAt)}`);
-    if (result?.cacheWarning) notes.push(result.cacheWarning);
-    if (snapshot?.error && result) notes.push('Refresh failed. Showing the saved snapshot.');
-    status.textContent = notes.join(' · ');
-    renderRows(body, rows, columns.length, empty);
-
-    habSection.hidden = !hab;
-    if (hab) {
-      const habRows = (result?.habs ?? []).map(item => [item.name, item.system,
-        `${formatWholeNumber(item.available)} / ${formatWholeNumber(item.capacity)}`]);
-      renderRows(habBody, habRows, 3, result?.habsError ? 'Crafting Habs could not be loaded.'
-        : result ? 'No owned Crafting Habs found.' : empty);
+      body.append(row);
     }
   }
 
-  async function refresh({ force = false } = {}) {
+  async function refresh({ force = false, backfill = false } = {}) {
+    clearTimeout(timer);
     const context = getRefreshContext();
-    const activeIdentity = JSON.stringify(context);
-    if (identity !== activeIdentity) {
-      identity = activeIdentity;
-      snapshots = {};
+    const key = JSON.stringify(context);
+    if (request?.key === key && !force) return;
+    if (identity !== key) {
+      identity = key;
+      result = null;
     }
-    const key = dataset();
-    const previous = snapshots[key];
-    if (previous?.loading && !force) {
-      render();
-      return;
-    }
-    const snapshot = { result: previous?.result, loading: Boolean(context.playerProfile) };
-    snapshots[key] = snapshot;
+    error = null;
     if (!context.playerProfile) {
-      snapshot.error = `No ${context.faction} player profile configured`;
+      request = null;
+      error = 'Configure a C4 player profile in Settings.';
       render();
+      status.textContent = error;
       return;
     }
+    const token = { key };
+    request = token;
     render();
+    let scheduleBackfill = false;
+    const isCurrent = () => request === token && key === JSON.stringify(getRefreshContext());
     try {
-      const result = await api.getDailyCrafting({ faction: context.faction, source: key, force });
-      if (result?.error || !result) throw new Error(result?.error ?? 'C4 data unavailable');
-      snapshot.result = result;
-    } catch (error) {
-      snapshot.error = error.message || 'C4 data unavailable';
+      const response = await api.getDailyCrafting({ faction: context.faction, force, backfill });
+      if (!isCurrent()) return;
+      if (response?.error || !response) throw Error(response?.error ?? 'Crafting history is unavailable.');
+      result = response;
+      scheduleBackfill = result.needsBackfill && !result.warning;
+    } catch (failure) {
+      if (isCurrent()) error = failure.message;
     } finally {
-      snapshot.loading = false;
-      if (snapshots[key] === snapshot) render();
+      if (isCurrent()) {
+        request = null;
+        render();
+        if (scheduleBackfill) timer = setTimeout(() => {
+          if (key === JSON.stringify(getRefreshContext())) {
+            void refresh({ backfill: true });
+          }
+        }, 1500);
+      } else if (request === token) {
+        request = null;
+      }
     }
   }
 
-  for (const button of buttons) {
-    button.addEventListener('click', () => {
-      source = button.dataset.c4CraftingSource;
-      for (const option of buttons) option.setAttribute('aria-pressed', String(option === button));
-      if (snapshots[dataset()]?.result && identity === JSON.stringify(getRefreshContext())) render();
-      else void refresh();
-    });
-  }
+  source.addEventListener('change', render);
+  period.addEventListener('change', render);
   document.querySelector('[data-subtab="crafting"]').textContent = 'Crafting & Processing';
   panel.hidden = false;
   window.C4CraftingUI = { refresh };

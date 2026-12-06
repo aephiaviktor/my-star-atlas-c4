@@ -128,17 +128,13 @@ if (!app.requestSingleInstanceLock()) {
       return { ...snapshot, needsColumns: needsColumns && !options.force };
     });
     handle('crafting:daily', async (options = {}) => {
-      const { faction, profile } = profileFor(await settings.get(), options.faction);
+      const { profile } = profileFor(await settings.get(), options.faction);
       if (!profile) return { error: 'Configure a C4 player profile in Settings.' };
-      if (options.source === 'processing') {
-        const force = options.force === true;
-        const snapshot = await readClaimStakes(faction, profile, force);
-        if (!force && snapshot.ok && snapshot.stakes.some(stake => stake.processors == null)) {
-          return readClaimStakes(faction, profile, true);
-        }
-        return snapshot;
-      }
-      return (await getReferenceData()).loadCrafting(profile);
+      const [ptr, references] = await Promise.all([getPtrSync(), getReferenceData()]);
+      const report = await ptr.readCraftingActivity(profile, references.loadCraftingBudget, {
+        force: options.force === true, backfill: options.backfill === true,
+      });
+      return { ...report, ...(await references.loadCraftingLabels(report.collections)) };
     });
     handle('fleet:list', async (options = {}) => {
       const { faction, profile } = profileFor(await settings.get(), options.faction);

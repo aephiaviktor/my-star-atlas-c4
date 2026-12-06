@@ -6,6 +6,7 @@ import { projectFleetActivity } from './c4-fleet-activity.js';
 import { createRecentFleetRoles } from './c4-recent-fleet-roles.mjs';
 import { attachScanXp, createScanReceiptReader, createScanReceiptWatcher } from './c4-scanning-receipts.mjs';
 import { createScanningSync } from './c4-scanning-sync.mjs';
+import { createCraftingHistory } from './c4-crafting-history.mjs';
 
 export const PTR_START_SLOT = 69_275_841;
 const COMMITMENT = 'finalized';
@@ -241,6 +242,10 @@ export function createPtrSync(store, { rpc = createPtrRpc() } = {}) {
   const syncScanning = createScanningSync(store, {
     rpc, decodeEvidence, discoverFleets, commitment: COMMITMENT, startSlot: PTR_START_SLOT, batchSize: TRANSACTION_BATCH_SIZE,
   });
+  const syncCrafting = createCraftingHistory(store, {
+    rpc, decodeEvidence, commitment: COMMITMENT, startSlot: PTR_START_SLOT,
+    game: ZINK_PTR_GAME_ADDRESS, batchSize: TRANSACTION_BATCH_SIZE,
+  });
   const recentFleetRoles = createRecentFleetRoles(store, {
     rpc, decodeEvidence, commitment: COMMITMENT, startSlot: PTR_START_SLOT, batchSize: TRANSACTION_BATCH_SIZE,
   });
@@ -291,6 +296,9 @@ export function createPtrSync(store, { rpc = createPtrRpc() } = {}) {
     },
     cachedActivity(profile) {
       return activityByProfile.get(address(profile));
+    },
+    readCraftingActivity(profile, loadBudget, options) {
+      return syncCrafting(address(profile), loadBudget, options);
     },
     async readScanningActivity(profile, options = {}) {
       const owner = address(profile);

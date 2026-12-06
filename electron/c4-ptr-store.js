@@ -38,6 +38,11 @@ class PtrStore {
         profile TEXT NOT NULL, witness TEXT NOT NULL, observation TEXT NOT NULL,
         PRIMARY KEY (profile, witness)
       );
+      CREATE TABLE IF NOT EXISTS crafting_sync (profile TEXT PRIMARY KEY, state TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS crafting_collection (
+        profile TEXT NOT NULL, id TEXT NOT NULL, collection TEXT NOT NULL,
+        PRIMARY KEY (profile, id)
+      );
     `);
     const fleetColumns = this.db.prepare('PRAGMA table_info(fleet)').all();
     if (!fleetColumns.some(column => column.name === 'label')) {
@@ -198,6 +203,24 @@ class PtrStore {
       WHERE profile = ? AND signature IN (${missing.map(() => '?').join(', ')})
     `).all(profile, ...missing).map(row => ({ ...row, decoded: JSON.parse(row.decoded) }));
     return [...archived, ...cached];
+  }
+
+  craftingState(profile) {
+    const row = this.db.prepare('SELECT state FROM crafting_sync WHERE profile = ?').get(profile);
+    return row && JSON.parse(row.state);
+  }
+
+  craftingCollections(profile) {
+    return this.db.prepare('SELECT collection FROM crafting_collection WHERE profile = ?').all(profile)
+      .map(row => JSON.parse(row.collection));
+  }
+
+  saveCraftingPage(profile, state, collections) {
+    const insert = this.db.prepare('INSERT OR IGNORE INTO crafting_collection VALUES (?, ?, ?)');
+    this.write(() => {
+      for (const collection of collections) insert.run(profile, collection.id, JSON.stringify(collection));
+      this.db.prepare('INSERT OR REPLACE INTO crafting_sync VALUES (?, ?)').run(profile, JSON.stringify(state));
+    });
   }
 
   close() {
