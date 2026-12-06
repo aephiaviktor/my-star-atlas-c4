@@ -9,12 +9,32 @@ const UNKNOWN_REGION = 'unresolved';
 const OPTIONS = { commitment: 'finalized' };
 const TIERS = ['one', 'two', 'three', 'four', 'five'];
 const FUEL_ID = 2;
+const CLAIM_STAKE_HUB_TAG = 40001;
+const STORAGE_MODULE_TAG = 40002;
+// PTR 3.2 hub fuel limits inferred from the on-chain catalog and observed balances.
+const HUB_FUEL_CAPACITY = { one: 169n, two: 844n, three: 3291n, four: 10885n, five: 22950n };
 
 function isProductionBuilding(definition) {
   // Extractors include Ore Breakers, Gas Condensers and other building families.
   return !/\bhub\b/i.test(definition.name) &&
     (definition.resourceExtraction.some(({ rate }) => rate.raw > 0n) ||
       definition.netResourceProduction.some(({ rate }) => rate.raw > 0n));
+}
+
+function claimStakeFuelCapacity(buildings) {
+  let capacity = 0n;
+  for (const { definition, quantity } of buildings) {
+    if (!definition) return null;
+    if (definition.hubValue > 0 && definition.providedTagIds.includes(CLAIM_STAKE_HUB_TAG)) {
+      const hubCapacity = HUB_FUEL_CAPACITY[definition.minimumTier];
+      if (hubCapacity === undefined) return null;
+      capacity += hubCapacity;
+    }
+    if (definition.providedTagIds.includes(STORAGE_MODULE_TAG)) {
+      capacity += definition.resourceStorageRaw * BigInt(quantity);
+    }
+  }
+  return capacity.toString();
 }
 
 export function createMiningReferenceData() {
@@ -83,6 +103,8 @@ export function createMiningReferenceData() {
           crew: stake.version >= 1 ? stake.neededCrew : null,
           buildings,
           fuel: (stake.resources.inventory.items.find(item => item.id === FUEL_ID)?.quantityRaw ?? 0n).toString(),
+          fuelCapacity: claimStakeFuelCapacity(placed),
+          cargoUsed: stake.resources.capacity.usedRaw.toString(),
           cargoCapacity: stake.resources.capacity.totalRaw.toString(),
           status,
           rates: status === 'Active' ? stake.resources.netProduction.map(rate => ({

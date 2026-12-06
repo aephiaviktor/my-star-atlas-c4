@@ -13,7 +13,6 @@ function createSessionCache(database) {
 
   return {
     get(key, loader, force = false) {
-      if (pending.has(key)) return pending.get(key);
       if (!entries.has(key)) {
         const row = read.get(key);
         if (row) {
@@ -23,6 +22,7 @@ function createSessionCache(database) {
       }
       const cached = entries.get(key);
       if (!force && cached) return Promise.resolve(cached);
+      if (pending.has(key)) return pending.get(key);
       const task = Promise.resolve().then(loader).then(value => {
         if (!value?.ok) throw Error(value?.error || 'Data unavailable');
         write.run(key, JSON.stringify(value));

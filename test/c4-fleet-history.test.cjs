@@ -6,6 +6,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { test } = require('node:test');
 const { createFleetHistory } = require('../electron/c4-fleet-history');
 const { miningReport } = require('../electron/c4-mining-report');
+const { createSessionCache } = require('../electron/c4-session-cache');
 
 const observedAt = '2026-11-24T20:00:00.000Z';
 const fleetKey = 'fleet-address';
@@ -14,6 +15,26 @@ const sample = (observedSlot, amount, requiredCrew = amount) => ({
 });
 const snapshot = (...fleets) => ({ ok: true, checkedAt: observedAt, fleets });
 const transfer = (fleetCreatedSlot, slot) => ({ fleetAddress: fleetKey, fleetCreatedSlot, slot });
+
+test('a saved account list is available while its refresh is pending', async t => {
+  const database = new DatabaseSync(':memory:');
+  t.after(() => database.close());
+  const cache = createSessionCache(database);
+  const saved = { ok: true, stakes: [{ key: 'stake' }] };
+  await cache.get('stake-list', () => saved);
+  const restored = createSessionCache(database);
+  const { promise, resolve } = Promise.withResolvers();
+  const refresh = restored.get('stake-list', () => promise, true);
+  const pending = Symbol('pending');
+  assert.deepEqual(await Promise.race([
+    restored.get('stake-list', () => assert.fail('cached list should be reused')),
+    Promise.resolve(pending),
+  ]), saved);
+  const updated = { ok: true, stakes: [{ key: 'stake', cargoCapacity: '20000' }] };
+  resolve(updated);
+  assert.deepEqual(await refresh, updated);
+  assert.deepEqual(await restored.get('stake-list', () => assert.fail('updated list should be reused')), updated);
+});
 
 test('fleet history survives a restart and isolates observations by lifetime and profile', t => {
   const directory = mkdtempSync(path.join(tmpdir(), 'c4-fleet-history-'));

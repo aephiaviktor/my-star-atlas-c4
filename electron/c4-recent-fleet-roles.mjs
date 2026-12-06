@@ -3,7 +3,11 @@ import { projectFleetActivity } from './c4-fleet-activity.js';
 const FIRST_WINDOW = 24;
 const MAX_WINDOW = 80;
 const CONCURRENT_FLEETS = 4;
-const FRESH_FOR_MS = 5 * 60_000;
+const FRESH_FOR_MS = 30 * 60_000;
+
+export function fleetRoleCheckDue(snapshot, now = Date.now()) {
+  return !(now - Date.parse(snapshot?.checkedAt) < FRESH_FOR_MS);
+}
 
 export function mostRecentFleetRole(snapshot, archived) {
   const recent = snapshot?.evidence;
@@ -19,9 +23,8 @@ export function createRecentFleetRoles(store, { rpc, decodeEvidence, commitment,
 
   async function refresh(profile, fleets, archivedRoles, force) {
     const saved = store.recentRoles(profile);
-    const toCheck = fleets.filter(fleet =>
-      force || !(Date.now() - Date.parse(saved.get(fleet.key)?.checkedAt) < FRESH_FOR_MS)
-    );
+    const now = Date.now();
+    const toCheck = fleets.filter(fleet => force || fleetRoleCheckDue(saved.get(fleet.key), now));
     if (!toCheck.length) return { snapshots: saved, failed: [] };
 
     if (!transactionsByProfile.has(profile)) transactionsByProfile.set(profile, new Map());
@@ -118,10 +121,14 @@ export function createRecentFleetRoles(store, { rpc, decodeEvidence, commitment,
 
   return {
     refresh(profile, fleets, archivedRoles, force) {
-      if (!pending.has(profile)) {
-        pending.set(profile, refresh(profile, fleets, archivedRoles, force).finally(() => pending.delete(profile)));
-      }
-      return pending.get(profile);
+      const active = pending.get(profile);
+      if (active && (!force || active.force)) return active.promise;
+      const run = () => refresh(profile, fleets, archivedRoles, force);
+      const promise = (active ? active.promise.then(run, run) : run()).finally(() => {
+        if (pending.get(profile)?.promise === promise) pending.delete(profile);
+      });
+      pending.set(profile, { force, promise });
+      return promise;
     },
   };
 }

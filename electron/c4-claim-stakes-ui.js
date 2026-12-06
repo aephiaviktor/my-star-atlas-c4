@@ -8,6 +8,7 @@
   let emptyMessage = 'Awaiting Claim Stake data';
 
   const exactNumber = value => value == null ? '—' : BigInt(value).toLocaleString();
+  const capacityText = (current, capacity) => `${exactNumber(current)} / ${exactNumber(capacity)}`;
   const columns = [
     ['name', 'Name', stake => createTextCell(stake.name)],
     ['buildings', 'Buildings', stake => {
@@ -18,7 +19,7 @@
       cell.title = entries.join('\n');
       return cell;
     }],
-    ['region', 'Region', stake => createTextCell(stake.region == null ? '—' : 'Region ' + stake.region)],
+    ['region', 'Region', stake => createTextCell([stake.region, stake.system].filter(Boolean).join(' - ') || '—')],
     ['planet', 'Planet', stake => {
       const cell = createTextCell(stake.planet ?? '—');
       cell.title = stake.system ?? stake.planetId;
@@ -26,8 +27,8 @@
     }],
     ['tier', 'Tier', stake => createTextCell(stake.tier ?? '—')],
     ['crew', 'Crew', stake => createTextCell(stake.crew == null ? '—' : formatWholeNumber(stake.crew))],
-    ['fuel', 'Fuel', stake => createTextCell(exactNumber(stake.fuel))],
-    ['cargoCapacity', 'Cargo Capacity', stake => createTextCell(exactNumber(stake.cargoCapacity))],
+    ['fuel', 'Fuel', stake => createTextCell(capacityText(stake.fuel, stake.fuelCapacity))],
+    ['cargoCapacity', 'Cargo', stake => createTextCell(capacityText(stake.cargoUsed, stake.cargoCapacity))],
     ['status', 'Status', stake => createTextCell(stake.status)],
     ['account', 'Account', stake => createC4AccountCell(stake.key, 'Claim Stake')],
   ];
@@ -66,6 +67,15 @@
     render();
   }
 
+  function showSnapshot(result, identity) {
+    shownIdentity = identity;
+    status.textContent = `${result.stakes.length} Claim Stakes · Snapshot ${new Date(result.checkedAt).toLocaleString()}`
+      + (result.cacheWarning ? ` · ${result.cacheWarning}` : result.needsColumns ? ' · Updating columns in the background…' : '');
+    stakes = result.stakes;
+    emptyMessage = 'No Claim Stakes found';
+    render();
+  }
+
   window.refreshClaimStakes = async ({ force = false } = {}) => {
     const context = getRefreshContext();
     const request = requestGuard.begin('claim-stakes', context);
@@ -82,12 +92,17 @@
       const result = await api.getClaimStakes({ faction: context.faction, force });
       if (!requestGuard.isCurrent(request, getRefreshContext())) return;
       if (!result.ok) throw Error(result.error);
-      shownIdentity = identity;
-      status.textContent = `${result.stakes.length} Claim Stakes · Snapshot ${new Date(result.checkedAt).toLocaleString()}`
-        + (result.cacheWarning ? ` · ${result.cacheWarning}` : '');
-      stakes = result.stakes;
-      emptyMessage = 'No Claim Stakes found';
-      render();
+      showSnapshot(result, identity);
+      if (result.needsColumns) {
+        void api.getClaimStakes({ faction: context.faction, refreshColumns: true }).then(fresh => {
+          if (!fresh?.ok) throw Error(fresh?.error || 'Claim Stake refresh failed');
+          if (requestGuard.isCurrent(request, getRefreshContext())) showSnapshot(fresh, identity);
+        }).catch(() => {
+          if (requestGuard.isCurrent(request, getRefreshContext())) {
+            showSnapshot({ ...result, cacheWarning: 'Refresh failed. Showing the saved snapshot.' }, identity);
+          }
+        });
+      }
     } catch (error) {
       if (!requestGuard.isCurrent(request, getRefreshContext())) return;
       status.textContent = 'Claim Stake data unavailable';

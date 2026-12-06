@@ -7,7 +7,7 @@ import { sage } from '@aephia/atlas-kit/bindings';
 import { ZINK_PTR_PROGRAM_ADDRESSES } from '@aephia/atlas-kit/client';
 import { PtrStore } from '../electron/c4-ptr-store.js';
 import { createPtrSync, PTR_START_SLOT } from '../electron/c4-ptr-sync.mjs';
-import { createRecentFleetRoles, mostRecentFleetRole } from '../electron/c4-recent-fleet-roles.mjs';
+import { createRecentFleetRoles, fleetRoleCheckDue, mostRecentFleetRole } from '../electron/c4-recent-fleet-roles.mjs';
 
 const base58 = getBase58Decoder();
 const key = n => base58.decode(new Uint8Array(32).fill(n));
@@ -151,6 +151,30 @@ test('recent roles refresh despite a stale archive and retain evidence when anot
   assert.equal(mostRecentFleetRole(second.snapshots.get(fleet), archived), null);
   assert.deepEqual(requested, ['scan','recreated']);
   assert.equal(store.checkedAt(profile), oldSync);
+});
+
+test('fleet roles stay fresh for 30 minutes and a manual check uses the latest fleet list', async t => {
+  const store = new PtrStore(':memory:');
+  t.after(() => store.close());
+  const checkedAt = '2026-12-06T12:00:00.000Z';
+  assert.equal(fleetRoleCheckDue({ checkedAt }, Date.parse('2026-12-06T12:29:59.000Z')), false);
+  assert.equal(fleetRoleCheckDue({ checkedAt }, Date.parse('2026-12-06T12:30:00.000Z')), true);
+  const first = Promise.withResolvers();
+  const requested = [];
+  const service = createRecentFleetRoles(store, {
+    rpc: { call(_method, [account]) {
+      requested.push(account);
+      return requested.length === 1 ? first.promise : [];
+    } },
+    commitment: 'finalized', startSlot: PTR_START_SLOT, batchSize: 10,
+  });
+  const other = key(8);
+  const automatic = service.refresh(profile, [{ key: fleet }], new Map(), false);
+  const manual = service.refresh(profile, [{ key: other }], new Map(), true);
+  assert.deepEqual(requested, [fleet]);
+  first.resolve([]);
+  await Promise.all([automatic, manual]);
+  assert.deepEqual(requested, [fleet, other]);
 });
 
 test('verified scan loot survives a cleared on-chain receipt and rejects reused signal sequences', async () => {

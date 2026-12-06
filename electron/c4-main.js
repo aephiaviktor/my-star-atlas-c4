@@ -109,17 +109,9 @@ if (!app.requestSingleInstanceLock()) {
         }
         return result;
       }, force);
-    async function readClaimStakes(faction, profile, force = false) {
-      const key = accountCacheKey('claim-stakes', faction, profile);
-      const load = async () => (await getReferenceData()).loadClaimStakes(profile);
-      const snapshot = await accountCache.get(key, load, force);
-      // Refresh earlier snapshots once to populate the new columns and retain
-      // their existing data if z.ink is unavailable.
-      if (!force && snapshot.ok && snapshot.stakes.some(stake => stake.cargoCapacity === undefined)) {
-        return accountCache.get(key, load, true);
-      }
-      return snapshot;
-    }
+    const readClaimStakes = (faction, profile, force = false) => accountCache.get(
+      accountCacheKey('claim-stakes', faction, profile),
+      async () => (await getReferenceData()).loadClaimStakes(profile), force);
     function profileFor(saved, faction) {
       const selected = ['MUD', 'ONI', 'USTUR'].includes(faction) ? faction : saved.faction;
       return { faction: selected, profile: saved.playerProfiles?.[selected] };
@@ -127,7 +119,13 @@ if (!app.requestSingleInstanceLock()) {
     handle('claim-stakes:list', async (options = {}) => {
       const { faction, profile } = profileFor(await settings.get(), options.faction);
       if (!profile) return { ok: false, error: 'Configure a C4 player profile' };
-      return readClaimStakes(faction, profile, options.force === true);
+      const snapshot = await readClaimStakes(faction, profile, options.force === true);
+      const needsColumns = snapshot.ok && snapshot.stakes.some(stake =>
+        stake.cargoUsed === undefined || stake.fuelCapacity === undefined);
+      if (needsColumns && options.refreshColumns === true && !options.force) {
+        return readClaimStakes(faction, profile, true);
+      }
+      return { ...snapshot, needsColumns: needsColumns && !options.force };
     });
     handle('fleet:list', async (options = {}) => {
       const { faction, profile } = profileFor(await settings.get(), options.faction);
@@ -136,18 +134,19 @@ if (!app.requestSingleInstanceLock()) {
       const result = await readFleet(faction, profile, force);
       if (!result.ok || !result.fleets.length) return result;
       const ptr = await getPtrSync();
-      const { mostRecentFleetRole } = await import('./c4-recent-fleet-roles.mjs');
-      const activity = await ptr.readActivity(profile).catch(() => null);
+      const { fleetRoleCheckDue, mostRecentFleetRole } = await import('./c4-recent-fleet-roles.mjs');
+      const refreshRoles = options.refreshRoles === true || force;
+      const activity = refreshRoles ? await ptr.readActivity(profile).catch(() => null) : ptr.cachedActivity(profile);
       const archivedRoles = activity?.roles ?? new Map();
-      const { snapshots, failed } = await ptr.recentFleetRoles(profile, result.fleets, archivedRoles, {
-        refresh: options.refreshRoles === true, force,
-      });
+      const { snapshots, failed } = await ptr.recentFleetRoles(profile, result.fleets, archivedRoles, { refresh: refreshRoles, force });
       const timestamps = result.fleets.map(fleet => snapshots.get(fleet.key)?.checkedAt).filter(Boolean).sort();
       const roleWarning = failed.length
         ? `Recent role refresh incomplete for ${failed.map(item => item.fleet).join(', ')}. ${failed[0].error}`
         : null;
       return {
         ...result, roleWarning, rolesCheckedAt: timestamps.at(-1), archivedRolesCheckedAt: activity?.checkedAt,
+        rolesNeedRefresh: !refreshRoles &&
+          (!activity || result.fleets.some(fleet => fleetRoleCheckDue(snapshots.get(fleet.key)))),
         fleets: result.fleets.map(fleet => {
           const evidence = mostRecentFleetRole(snapshots.get(fleet.key), archivedRoles.get(fleet.key));
           const roleEvidence = currentFleetRole(fleet, evidence);

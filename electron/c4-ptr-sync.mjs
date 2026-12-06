@@ -289,6 +289,9 @@ export function createPtrSync(store, { rpc = createPtrRpc() } = {}) {
       }
       return activityByProfile.get(owner);
     },
+    cachedActivity(profile) {
+      return activityByProfile.get(address(profile));
+    },
     async readScanningActivity(profile, options = {}) {
       const owner = address(profile);
       const cached = scanActivityByProfile.get(owner);

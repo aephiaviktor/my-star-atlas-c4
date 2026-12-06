@@ -5507,7 +5507,7 @@ function renderFleetSearch() {
   const filterPrefix = hasQuery ? `${filteredFleets.length} of ${fleets.length}` : `${fleets.length}`;
   const fleetStatus = `${filterPrefix} fleets loaded from z.ink at ${formatCheckedAt(latestFleetResult.checkedAt)}`;
   const { roleWarning, rolesCheckedAt, archivedRolesCheckedAt } = latestFleetResult;
-  const roleStatus = roleWarning || (rolesCheckedAt
+  const roleStatus = roleWarning || (latestFleetResult.rolesNeedRefresh ? 'Checking fleet roles in the background…' : rolesCheckedAt
     ? `Recent roles checked at ${formatCheckedAt(rolesCheckedAt)}`
     : archivedRolesCheckedAt ? `Role history last imported at ${formatCheckedAt(archivedRolesCheckedAt)}`
       : 'Select Refresh data to check fleet roles');
@@ -5538,7 +5538,7 @@ async function refreshFleets({ force = false } = {}) {
     ? rendererTelemetryTrigger
     : 'unknown';
   if (typeof rendererTelemetryTrigger !== 'undefined') rendererTelemetryTrigger = 'unknown';
-  const settings = { ...(latestSettings || getFormPayload()), trigger: telemetryTrigger, force, refreshRoles: true };
+  const settings = { ...(latestSettings || getFormPayload()), trigger: telemetryTrigger, force };
   const context = getRefreshContext();
   const request = requestGuard.begin('fleet:list', context);
   if (!getActivePlayerProfile(settings)) {
@@ -5554,6 +5554,16 @@ async function refreshFleets({ force = false } = {}) {
     const result = await api.getFleets(settings);
     if (!requestGuard.isCurrent(request, getRefreshContext())) return;
     renderFleets(result);
+    if (result?.rolesNeedRefresh) {
+      void api.getFleets({ faction: context.faction, refreshRoles: true }).then(fresh => {
+        if (!fresh?.ok) throw Error(fresh?.error || 'Fleet role check failed');
+        if (requestGuard.isCurrent(request, getRefreshContext())) renderFleets(fresh);
+      }).catch(() => {
+        if (requestGuard.isCurrent(request, getRefreshContext())) {
+          renderFleets({ ...result, roleWarning: 'Role check failed. Showing saved fleet roles.' });
+        }
+      });
+    }
   } catch (error) {
     console.error(error);
     if (!requestGuard.isCurrent(request, getRefreshContext())) return;
