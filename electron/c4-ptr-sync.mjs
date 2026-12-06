@@ -7,6 +7,7 @@ import { createRecentFleetRoles } from './c4-recent-fleet-roles.mjs';
 import { attachScanXp, createScanReceiptReader, createScanReceiptWatcher } from './c4-scanning-receipts.mjs';
 import { createScanningSync } from './c4-scanning-sync.mjs';
 import { createCraftingHistory } from './c4-crafting-history.mjs';
+import { createCraftingBaseline } from './c4-crafting-baseline.mjs';
 import { createCraftingProcessWatcher } from './c4-crafting-output.mjs';
 
 export const PTR_START_SLOT = 69_275_841;
@@ -249,6 +250,9 @@ export function createPtrSync(store, { rpc = createPtrRpc() } = {}) {
     rpc, decodeEvidence, commitment: COMMITMENT, startSlot: PTR_START_SLOT,
     game: ZINK_PTR_GAME_ADDRESS, batchSize: TRANSACTION_BATCH_SIZE,
   });
+  const readCraftingBaseline = createCraftingBaseline(store, {
+    rpc, decodeEvidence, commitment: COMMITMENT, startSlot: PTR_START_SLOT, game: ZINK_PTR_GAME_ADDRESS,
+  });
   const recentFleetRoles = createRecentFleetRoles(store, {
     rpc, decodeEvidence, commitment: COMMITMENT, startSlot: PTR_START_SLOT, batchSize: TRANSACTION_BATCH_SIZE,
   });
@@ -300,6 +304,7 @@ export function createPtrSync(store, { rpc = createPtrRpc() } = {}) {
     cachedActivity(profile) {
       return activityByProfile.get(address(profile));
     },
+    readCraftingBaseline,
     readCraftingActivity(profile, loadBudget, options) {
       return syncCrafting(address(profile), loadBudget, options);
     },

@@ -6,14 +6,14 @@ import { ZINK_PTR_GAME_ADDRESS as game, ZINK_PTR_PROGRAM_ADDRESSES } from '@aeph
 import { decodeRecord, DECODER_VERSION } from '../electron/c4-decoder.mjs';
 import { createPtrSync, PTR_START_SLOT } from '../electron/c4-ptr-sync.mjs';
 import { PtrStore } from '../electron/c4-ptr-store.js';
-import { createCraftingProcessWatcher, readCraftingOutput } from '../electron/c4-crafting-output.mjs';
+import { createCraftingProcessWatcher, readCraftingOutput, resolveCraftingUnits } from '../electron/c4-crafting-output.mjs';
 
 const base58 = getBase58Decoder();
 const key = number => base58.decode(new Uint8Array(32).fill(number));
 const [payer, profile, process, recipe, system, hab, budget, other] = [1, 2, 3, 4, 5, 6, 7, 8].map(key);
 const sageProgram = ZINK_PTR_PROGRAM_ADDRESSES.sage;
 
-function receipt(number, slot, { atHab = false, closed = true, failed = false, owner = profile } = {}) {
+function receipt(number, slot, { atHab = false, closed = true, failed = false, owner = profile, startQuantity } = {}) {
   const blockTime = 1795530000 + number;
   const messageBytes = getCompiledTransactionMessageEncoder().encode({
     version: 'legacy', lifetimeToken: key(10),
@@ -21,8 +21,12 @@ function receipt(number, slot, { atHab = false, closed = true, failed = false, o
     header: { numSignerAccounts: 1, numReadonlySignerAccounts: 0, numReadonlyNonSignerAccounts: 1 },
     instructions: [{
       programAddressIndex: 8,
-      data: sage.getCompleteCraftingProcessInstructionDataEncoder().encode({ keyIndex: 0 }),
-      accountIndices: [0, 1, 8, 8, 1, 7, 4, 1, 3, atHab ? 5 : 8, 2, 1, 8, 6, 8, 8, 1, 8, 8, 1, 8, 8, 8],
+      data: startQuantity === undefined
+        ? sage.getCompleteCraftingProcessInstructionDataEncoder().encode({ keyIndex: 0 })
+        : sage.getStartCraftingProcessInstructionDataEncoder().encode({ keyIndex: 0, quantity: startQuantity, numCrew: 1 }),
+      accountIndices: startQuantity === undefined
+        ? [0, 1, 8, 8, 1, 7, 4, 1, 3, atHab ? 5 : 8, 2, 1, 8, 6, 8, 8, 1, 8, 8, 1, 8, 8, 8]
+        : [0, 1, 8, 8, 1, 7, 4, 1, 3, 2, 8, atHab ? 5 : 8, 1, 8, 8, 8, 1, 8, 8, 1],
     }],
   });
   const sig = new Uint8Array(64).fill(number);
@@ -174,4 +178,56 @@ test('crafting reports actual recipe output units once after finalized completio
   assert.equal(report.unavailable.length, 1);
   assert.equal(report.unavailable[0].source, 'starbase');
   assert.deepEqual(await readCraftingOutput(store, profile, collections, () => assert.fail('cached unit totals should survive refresh')), report);
+});
+
+test('backfill pairs finalized closures to submitted batches, resumes from saved results, and keeps base output separate', async t => {
+  const store = new PtrStore(':memory:');
+  t.after(() => store.close());
+  const slot = PTR_START_SLOT;
+  const older = receipt(51, slot);
+  const started = receipt(52, slot + 1, { atHab: true, startQuantity: 100n });
+  const partial = receipt(53, slot + 2, { atHab: true, closed: false });
+  const completed = receipt(54, slot + 3, { atHab: true });
+  const wrongStart = receipt(55, slot + 4, { atHab: true, startQuantity: 200n, owner: other });
+  const wrongClosure = receipt(56, slot + 5, { atHab: true });
+  const all = [wrongClosure, wrongStart, completed, partial, started, older];
+  let fail = true;
+  let processReads = 0;
+  const rpc = {
+    async call(method, [account, { before }]) {
+      assert.equal(method, 'getSignaturesForAddress');
+      if (account === budget) return [wrongClosure, completed, partial, older];
+      assert.equal(account, process);
+      processReads += 1;
+      if (fail && before === completed.signature) throw Error('Temporary RPC error');
+      return all.slice(all.findIndex(row => row.signature === before) + 1);
+    },
+    async transactions(signatures) {
+      return signatures.map(signature => all.find(row => row.signature === signature).reply);
+    },
+  };
+  const sync = createPtrSync(store, { rpc });
+  const { collections } = await sync.readCraftingActivity(profile, async () => budget);
+  // Versions before v0.2.25 stored collections without the process or slot.
+  const legacyRows = collections.map(({ id, time, source, system, recipe, closed }) => ({
+    id, time, source, system, recipe, closed,
+  }));
+  const interrupted = await sync.readCraftingBaseline(profile, legacyRows);
+  assert.equal(interrupted.baselineWarning, 'Temporary RPC error');
+  assert.equal(interrupted.baselinePending, true);
+  assert.deepEqual(interrupted.requested, []);
+
+  fail = false;
+  const resumed = await createPtrSync(store, { rpc }).readCraftingBaseline(profile, legacyRows);
+  assert.equal(resumed.baselineWarning, null);
+  assert.equal(resumed.baselinePending, false);
+  assert.deepEqual(resumed.requested.map(row => [row.id, row.batches]), [[completed.signature + ':0:outer', '100']]);
+  assert.equal(processReads, 4);
+  const definitions = new Map([[recipe, { name: 'Fuel', outputs: [{ quantityRaw: 2n }, { quantityRaw: 3n }] }]]);
+  const rows = resolveCraftingUnits(resumed.requested, definitions);
+  assert.deepEqual(rows.map(row => [row.recipeName, row.quantity, row.source]), [['Fuel', '500', 'hab']]);
+  assert.deepEqual(store.craftingOutputs(profile), []);
+  assert.equal(store.craftingBaseline(other).size, 0);
+  assert.deepEqual(await sync.readCraftingBaseline(profile, legacyRows), resumed);
+  assert.equal(processReads, 4);
 });

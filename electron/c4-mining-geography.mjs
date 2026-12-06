@@ -43,6 +43,7 @@ export function createMiningReferenceData() {
   const context = createSageContext({ cluster: 'zink-ptr', rpc: createSolanaRpc('https://testnet-rpc.z.ink') });
   const systems = new Map();
   const bodies = new Map();
+  const recipes = new Map();
   const careerBudgets = new Map();
   let cargo, scanPatterns;
 
@@ -79,7 +80,7 @@ export function createMiningReferenceData() {
       const definitions = new Map();
       for (let offset = 0; offset < recipeIds.length; offset += 8) {
         await Promise.all(recipeIds.slice(offset, offset + 8).map(async id => {
-          const recipe = await getRecipe(context, id, OPTIONS).catch(() => null);
+          const recipe = await memo(recipes, id, () => getRecipe(context, id, OPTIONS));
           if (recipe?.game.address === ZINK_PTR_GAME_ADDRESS) definitions.set(id, recipe);
         }));
       }

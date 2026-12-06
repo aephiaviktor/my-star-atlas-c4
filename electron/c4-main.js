@@ -135,11 +135,19 @@ if (!app.requestSingleInstanceLock()) {
       const report = await ptr.readCraftingActivity(profile, references.loadCraftingBudget, {
         force: options.force === true, backfill: options.backfill === true,
       });
-      const { readCraftingOutput } = await import('./c4-crafting-output.mjs');
-      const output = await readCraftingOutput(ptrStore, profile, report.collections, references.loadCraftingRecipes);
-      const systemNames = await references.loadCraftingSystemNames(output.outputs);
+      const { readCraftingOutput, resolveCraftingUnits } = await import('./c4-crafting-output.mjs');
       const { collections, ...history } = report;
-      return { ...history, ...output, systemNames };
+      const [output, { requested, baselinePending, baselineWarning }] = await Promise.all([
+        readCraftingOutput(ptrStore, profile, collections, references.loadCraftingRecipes),
+        ptr.readCraftingBaseline(profile, collections),
+      ]);
+      const baselines = resolveCraftingUnits(requested,
+        await references.loadCraftingRecipes([...new Set(requested.map(row => row.recipe))]));
+      const knownBaselines = new Set(baselines.map(row => row.id));
+      const baselineUnavailable = collections.filter(row => row.closed !== false && !knownBaselines.has(row.id))
+        .map(({ time, source, system, recipe }) => ({ time, source, system, recipe }));
+      const systemNames = await references.loadCraftingSystemNames([...output.outputs, ...baselines]);
+      return { ...history, ...output, baselines, baselineUnavailable, baselinePending, baselineWarning, systemNames };
     });
     handle('fleet:list', async (options = {}) => {
       const { faction, profile } = profileFor(await settings.get(), options.faction);

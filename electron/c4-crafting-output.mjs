@@ -69,22 +69,27 @@ export async function readCraftingOutput(store, profile, collections, loadRecipe
   const definitions = pending.length
     ? await loadRecipes([...new Set(pending.map(row => row.recipe))])
     : new Map();
-  const added = [];
-  for (const { id, time, source, system, recipe, batches } of pending) {
-    const definition = definitions.get(recipe);
-    if (!definition) continue;
-    const unitsPerBatch = definition.outputs.reduce((sum, item) => sum + item.quantityRaw, 0n);
-    if (unitsPerBatch <= 0n) continue;
-    added.push({
-      id, time, source, system, recipe, recipeName: definition.name,
-      quantity: (BigInt(batches) * unitsPerBatch).toString(),
-    });
-    known.add(id);
-  }
+  const added = resolveCraftingUnits(pending, definitions);
+  for (const output of added) known.add(output.id);
   if (added.length) store.saveCraftingOutputs(profile, added);
   const unavailable = collections.filter(row => row.closed !== false && !known.has(row.id))
     .map(({ time, source, system, recipe }) => ({ time, source, system, recipe }));
   return { outputs: [...saved, ...added], unavailable };
+}
+
+export function resolveCraftingUnits(rows, definitions) {
+  const output = [];
+  for (const { id, time, source, system, recipe, batches } of rows) {
+    const definition = definitions.get(recipe);
+    if (!definition) continue;
+    const unitsPerBatch = definition.outputs.reduce((sum, item) => sum + item.quantityRaw, 0n);
+    if (unitsPerBatch <= 0n) continue;
+    output.push({
+      id, time, source, system, recipe, recipeName: definition.name,
+      quantity: (BigInt(batches) * unitsPerBatch).toString(),
+    });
+  }
+  return output;
 }
 
 export function createCraftingProcessWatcher(store, { rpc, url, connect = endpoint => new WebSocket(endpoint) }) {

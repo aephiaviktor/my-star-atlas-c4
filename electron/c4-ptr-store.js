@@ -43,6 +43,10 @@ class PtrStore {
         profile TEXT NOT NULL, id TEXT NOT NULL, collection TEXT NOT NULL,
         PRIMARY KEY (profile, id)
       );
+      CREATE TABLE IF NOT EXISTS crafting_baseline (
+        profile TEXT NOT NULL, id TEXT NOT NULL, requested_batches TEXT,
+        PRIMARY KEY (profile, id)
+      );
       CREATE TABLE IF NOT EXISTS crafting_output (
         profile TEXT NOT NULL, id TEXT NOT NULL, output TEXT NOT NULL,
         PRIMARY KEY (profile, id)
@@ -235,6 +239,18 @@ class PtrStore {
   craftingProcessObservations(profile) {
     return this.db.prepare('SELECT observation FROM crafting_process_observation WHERE profile = ?')
       .all(profile).map(row => JSON.parse(row.observation));
+  }
+
+  craftingBaseline(profile) {
+    const rows = this.db.prepare('SELECT id, requested_batches FROM crafting_baseline WHERE profile = ?').all(profile);
+    return new Map(rows.map(row => [row.id, row.requested_batches]));
+  }
+
+  saveCraftingBaseline(profile, rows) {
+    const insert = this.db.prepare('INSERT OR IGNORE INTO crafting_baseline VALUES (?, ?, ?)');
+    this.write(() => {
+      for (const { id, quantity } of rows) insert.run(profile, id, quantity);
+    });
   }
 
   craftingOutputs(profile) {
