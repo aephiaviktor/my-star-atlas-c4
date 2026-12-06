@@ -2476,11 +2476,22 @@ function renderScanBreakdowns(result) {
     day.title = row.requested == null ? `${row.label} · No verified XP`
       : `${row.label} · ${formatDecimal(row.requested, 3)} XP requested, ${BigInt(row.awarded).toLocaleString()} awarded`;
     if (row.unverified) day.title += ` · ${row.unverified} outcomes lack XP receipts`;
-    for (const kind of ['requested', 'awarded']) {
+    day.setAttribute('role', 'img');
+    day.setAttribute('aria-label', day.title);
+    const awardedXp = Number(row.awarded);
+    const unawardedXp = Math.max(0, Number(row.requested) - awardedXp);
+    for (const [kind, xp] of [['awarded', awardedXp], ['unawarded', unawardedXp]]) {
+      if (xp <= 0) continue;
       const bar = document.createElement('span');
-      bar.className = `resource-chart-fill${row[kind] == null ? '' : ` c4-scan-xp-${kind}`}`;
-      bar.style.height = row[kind] == null ? (row.unverified ? '2px' : '0') : `${Number(row[kind]) / maxXp * 100}%`;
+      bar.className = `resource-chart-fill c4-scan-xp-${kind}`;
+      bar.style.height = `${xp / maxXp * 100}%`;
       day.append(bar);
+    }
+    if (row.requested == null && row.unverified) {
+      const marker = document.createElement('span');
+      marker.className = 'resource-chart-fill';
+      marker.style.height = '2px';
+      day.append(marker);
     }
     xpChart.append(day);
   }

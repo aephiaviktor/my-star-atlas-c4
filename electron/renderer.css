@@ -1409,7 +1409,7 @@ select:focus {
   background: var(--scan-color);
 }
 
-.c4-scan-xp-requested { --scan-color: #b7a3d8; }
+.c4-scan-xp-unawarded { --scan-color: #d9a1d1; }
 .c4-scan-xp-awarded { --scan-color: #75bff0; }
 :is(#c4-scan-xp-bars, #c4-scan-drop-bars) {
   grid-template-columns: minmax(32px, max-content) repeat(var(--scan-day-count, 1), minmax(0, 1fr));
@@ -1419,15 +1419,14 @@ select:focus {
 }
 :is(#c4-scan-xp-bars, #c4-scan-drop-bars) .chart-yaxis { line-height: normal; }
 :is(#c4-scan-xp-bars, #c4-scan-drop-bars) .resource-chart-bar { padding-inline: 5%; }
-#c4-scan-xp-bars .resource-chart-bar { justify-content: space-between; }
-#c4-scan-xp-bars .resource-chart-fill { width: 48%; }
-#c4-scan-drop-bars .resource-chart-bar { flex-direction: column-reverse; }
+:is(#c4-scan-xp-bars, #c4-scan-drop-bars) .resource-chart-bar { flex-direction: column-reverse; }
 :is(#c4-scan-xp-bars, #c4-scan-drop-bars) .resource-chart-fill {
   min-height: 0;
   flex-shrink: 0;
   background: var(--scan-color, var(--muted));
 }
-#c4-scan-drop-bars .resource-chart-fill { border-radius: 0; }
+:is(#c4-scan-xp-bars, #c4-scan-drop-bars) .resource-chart-fill { border-radius: 0; }
+#c4-scan-xp-bars .resource-chart-fill:last-child { border-radius: 4px 4px 0 0; }
 
 @media (max-width: 1050px) {
   .scanning-chart-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
