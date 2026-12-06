@@ -1893,6 +1893,12 @@ select:focus {
   text-transform: uppercase;
 }
 
+.fleet-table td.claim-stake-buildings {
+  min-width: 10rem;
+  max-width: 20rem;
+  white-space: normal;
+}
+
 .fleet-table th.earnings-sortable-th {
   cursor: pointer;
   user-select: none;

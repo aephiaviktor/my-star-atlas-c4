@@ -1,15 +1,69 @@
 (() => {
   const body = document.getElementById('claim-stake-table-body');
   const status = document.getElementById('claim-stake-sync-status');
+  const headings = body.closest('table').querySelector('thead tr');
+  const storageKey = 'c4-claim-stakes-columns';
   let shownIdentity;
+  let stakes = [];
+  let emptyMessage = 'Awaiting Claim Stake data';
+
+  const exactNumber = value => value == null ? '—' : BigInt(value).toLocaleString();
+  const columns = [
+    ['name', 'Name', stake => createTextCell(stake.name)],
+    ['buildings', 'Buildings', stake => {
+      if (!stake.buildings?.length) return createTextCell(stake.buildings ? 'None' : '—');
+      const entries = stake.buildings.map(building => `${formatWholeNumber(building.quantity)} × ${building.name}`);
+      const cell = createTextCell(entries.join(', '));
+      cell.classList.add('claim-stake-buildings');
+      cell.title = entries.join('\n');
+      return cell;
+    }],
+    ['region', 'Region', stake => createTextCell(stake.region == null ? '—' : 'Region ' + stake.region)],
+    ['planet', 'Planet', stake => {
+      const cell = createTextCell(stake.planet ?? '—');
+      cell.title = stake.system ?? stake.planetId;
+      return cell;
+    }],
+    ['tier', 'Tier', stake => createTextCell(stake.tier ?? '—')],
+    ['crew', 'Crew', stake => createTextCell(stake.crew == null ? '—' : formatWholeNumber(stake.crew))],
+    ['fuel', 'Fuel', stake => createTextCell(exactNumber(stake.fuel))],
+    ['cargoCapacity', 'Cargo Capacity', stake => createTextCell(exactNumber(stake.cargoCapacity))],
+    ['status', 'Status', stake => createTextCell(stake.status)],
+    ['account', 'Account', stake => createC4AccountCell(stake.key, 'Claim Stake')],
+  ];
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem(storageKey)); }
+  catch { /* Use all columns if preferences cannot be read. */ }
+  const visible = new Set(Array.isArray(saved) ? saved : columns.map(([id]) => id));
+
+  function render() {
+    const shown = columns.filter(([id]) => visible.has(id));
+    headings.replaceChildren(...shown.map(([, label]) => {
+      const heading = document.createElement('th');
+      heading.scope = 'col';
+      heading.textContent = label;
+      return heading;
+    }));
+    if (!shown.length || !stakes.length) {
+      const row = document.createElement('tr');
+      row.className = 'empty-row';
+      const cell = createTextCell(shown.length ? emptyMessage : 'Select columns in the sidebar');
+      cell.colSpan = Math.max(shown.length, 1);
+      row.append(cell);
+      body.replaceChildren(row);
+      return;
+    }
+    body.replaceChildren(...stakes.map(stake => {
+      const row = document.createElement('tr');
+      row.append(...shown.map(([, , createCell]) => createCell(stake)));
+      return row;
+    }));
+  }
 
   function showEmpty(message) {
-    const row = document.createElement('tr');
-    row.className = 'empty-row';
-    const cell = createTextCell(message);
-    cell.colSpan = 7;
-    row.append(cell);
-    body.replaceChildren(row);
+    stakes = [];
+    emptyMessage = message;
+    render();
   }
 
   window.refreshClaimStakes = async ({ force = false } = {}) => {
@@ -31,25 +85,16 @@
       shownIdentity = identity;
       status.textContent = `${result.stakes.length} Claim Stakes · Snapshot ${new Date(result.checkedAt).toLocaleString()}`
         + (result.cacheWarning ? ` · ${result.cacheWarning}` : '');
-      if (!result.stakes.length) {
-        showEmpty('No Claim Stakes found');
-        return;
-      }
-      body.replaceChildren(...result.stakes.map(stake => {
-        const row = document.createElement('tr');
-        const name = createTextCell(stake.name);
-        name.classList.add('fleet-name');
-        const planet = createTextCell(stake.planet ?? '—');
-        planet.title = stake.system ?? stake.planetId;
-        const crew = createTextCell(stake.crew == null ? '—' : formatWholeNumber(stake.crew));
-        row.append(name, createTextCell(stake.region == null ? '—' : 'Region ' + stake.region),
-          planet, createTextCell(stake.tier ?? '—'), crew, createTextCell(stake.status), createC4AccountCell(stake.key, 'Claim Stake'));
-        return row;
-      }));
+      stakes = result.stakes;
+      emptyMessage = 'No Claim Stakes found';
+      render();
     } catch (error) {
       if (!requestGuard.isCurrent(request, getRefreshContext())) return;
       status.textContent = 'Claim Stake data unavailable';
       if (shownIdentity !== identity) showEmpty(error.message || 'Claim Stake refresh failed');
     }
   };
+
+  addC4ColumnControls('claim-stakes', columns, visible, storageKey, render);
+  render();
 })();

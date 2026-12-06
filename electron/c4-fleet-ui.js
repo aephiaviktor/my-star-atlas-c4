@@ -63,23 +63,52 @@ function renderC4FleetRows(fleets, emptyMessage) {
  }fleetTableBody.append(row);}
  if(!fleets.length||!shown.length){const row=document.createElement('tr'),cell=createTextCell(!shown.length?'Select columns in the sidebar':emptyMessage);cell.colSpan=Math.max(1,shown.length);row.className='empty-row';row.append(cell);fleetTableBody.append(row);}
 }
-const fleetControls=document.createElement('div');fleetControls.id='c4-fleet-columns';fleetControls.className='nav-subsection';fleetControls.hidden=true;
-const title=document.createElement('span');title.className='nav-subsection-title';title.textContent='Columns';fleetControls.append(title);
-for(const [key,label] of c4FleetColumns){const l=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.checked=c4FleetVisible.has(key);input.onchange=()=>{input.checked?c4FleetVisible.add(key):c4FleetVisible.delete(key);localStorage.setItem(c4FleetColumnKey,JSON.stringify([...c4FleetVisible]));renderFleetSearch();};l.append(input,document.createTextNode(label));fleetControls.append(l);}
-document.querySelector('[data-section="fleet"]').after(fleetControls);
+function addC4ColumnControls(section, columns, visible, storageKey, render) {
+ const controls = document.createElement('div');
+ controls.id = `c4-${section}-columns`;
+ controls.className = 'nav-subsection c4-columns-closed';
+ controls.hidden = true;
+ const title = document.createElement('span');
+ title.className = 'nav-subsection-title';
+ title.textContent = 'Columns';
+ controls.append(title);
+ for (const [key, label] of columns) {
+  const field = document.createElement('label');
+  const input = document.createElement('input');
+  input.type = 'checkbox';
+  input.checked = visible.has(key);
+  input.onchange = () => {
+   if (input.checked) visible.add(key);
+   else visible.delete(key);
+   localStorage.setItem(storageKey, JSON.stringify([...visible]));
+   render();
+  };
+  field.append(input, document.createTextNode(label));
+  controls.append(field);
+ }
+ document.querySelector(`[data-section="${section}"]`).after(controls);
+}
+
+addC4ColumnControls('fleet', c4FleetColumns, c4FleetVisible, c4FleetColumnKey, renderFleetSearch);
 for(const [section,id] of [['earnings','earnings-column-controls'],['optimization','optimization-column-controls']])document.querySelector(`[data-section="${section}"]`).after(document.getElementById(id));
 // First click changes the view; subsequent clicks toggle only its controls.
 let c4ColumnsOpen = false;
 function applyC4ColumnVisibility() {
- for (const [section,id] of [['fleet','c4-fleet-columns'],['earnings','earnings-column-controls'],['optimization','optimization-column-controls']]) {
+ for (const [section,id] of [['fleet','c4-fleet-columns'],['claim-stakes','c4-claim-stakes-columns'],['earnings','earnings-column-controls'],['optimization','optimization-column-controls']]) {
   const controls=document.getElementById(id);
+  if (!controls) continue;
   controls.classList.toggle('c4-columns-closed', !c4ColumnsOpen || currentSection!==section);
-  if(section==='fleet')controls.hidden=currentSection!=='fleet';
+  if (section === 'fleet' || section === 'claim-stakes') controls.hidden = currentSection !== section;
  }
 }
 window.addEventListener('c4-section',()=>{c4ColumnsOpen=false;applyC4ColumnVisibility();});
 document.querySelector('.primary-tabs').addEventListener('click',event=>{
  const button=event.target.closest('[data-section]');if(!button)return;
- if(button.dataset.section===currentSection){event.stopImmediatePropagation();event.preventDefault();c4ColumnsOpen=!c4ColumnsOpen;applyC4ColumnVisibility();}
+ if (button.dataset.section === currentSection) {
+  event.stopImmediatePropagation();
+  event.preventDefault();
+  c4ColumnsOpen = event.detail === 2 || !c4ColumnsOpen;
+  applyC4ColumnVisibility();
+ }
 },true);
 applyC4ColumnVisibility();

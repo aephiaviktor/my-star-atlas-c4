@@ -1,6 +1,6 @@
 import { createSageContext } from '@aephia/atlas-kit/client';
 import { listCargoDefinitions } from '@aephia/atlas-kit/cargo';
-import { getClaimStakesByProfile, listClaimStakeDefinitions } from '@aephia/atlas-kit/claim-stakes';
+import { getClaimStakesByProfile, listClaimStakeBuildingDefinitions, listClaimStakeDefinitions } from '@aephia/atlas-kit/claim-stakes';
 import { getStarSystem, getCelestialBody } from '@aephia/atlas-kit/world';
 import { getScanPatterns } from '@aephia/atlas-kit/scanning';
 import { address, createSolanaRpc } from '@solana/kit';
@@ -8,6 +8,14 @@ import { address, createSolanaRpc } from '@solana/kit';
 const UNKNOWN_REGION = 'unresolved';
 const OPTIONS = { commitment: 'finalized' };
 const TIERS = ['one', 'two', 'three', 'four', 'five'];
+const FUEL_ID = 2;
+
+function isProductionBuilding(definition) {
+  // Extractors include Ore Breakers, Gas Condensers and other building families.
+  return !/\bhub\b/i.test(definition.name) &&
+    (definition.resourceExtraction.some(({ rate }) => rate.raw > 0n) ||
+      definition.netResourceProduction.some(({ rate }) => rate.raw > 0n));
+}
 
 export function createMiningReferenceData() {
   const context = createSageContext({ cluster: 'zink-ptr', rpc: createSolanaRpc('https://testnet-rpc.z.ink') });
@@ -43,7 +51,12 @@ export function createMiningReferenceData() {
       const stakes = await getClaimStakesByProfile(context, address(profile), OPTIONS);
       const checkedAt = new Date().toISOString();
       if (!stakes.length) return { ok: true, checkedAt, stakes: [] };
-      const definitions = new Map((await listClaimStakeDefinitions(context)).map(row => [row.id, row]));
+      const [stakeDefinitions, buildingDefinitions] = await Promise.all([
+        listClaimStakeDefinitions(context),
+        listClaimStakeBuildingDefinitions(context).catch(() => null),
+      ]);
+      const definitions = new Map(stakeDefinitions.map(row => [row.id, row]));
+      const buildingById = new Map(buildingDefinitions?.map(row => [row.id, row]) ?? []);
       const rows = await Promise.all(stakes.map(async stake => {
         const definition = definitions.get(stake.claimStakeDefinitionId);
         const body = await readBody(stake.body.address);
@@ -53,6 +66,13 @@ export function createMiningReferenceData() {
         const status = stake.state.kind === 'active' && stake.constructionRemainingSeconds > 0n
           ? 'Under construction' : stake.state.kind === 'active' ? 'Active'
             : stake.state.kind === 'design' ? 'Design' : 'Deactivated';
+        const placed = stake.buildings.filter(building => building.quantity > 0)
+          .map(({ buildingId, quantity }) => ({ definition: buildingById.get(buildingId), quantity }));
+        const buildings = placed.every(building => building.definition)
+          ? placed.filter(building => isProductionBuilding(building.definition))
+            .map(({ definition, quantity }) => ({ name: definition.name, quantity }))
+            .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+          : null;
         return {
           key: stake.address,
           name: definition?.name ?? 'Claim Stake',
@@ -61,6 +81,9 @@ export function createMiningReferenceData() {
           planetId: stake.body.address, planet: body?.name ?? null,
           tier: definition ? TIERS.indexOf(definition.tier) + 1 || null : null,
           crew: stake.version >= 1 ? stake.neededCrew : null,
+          buildings,
+          fuel: (stake.resources.inventory.items.find(item => item.id === FUEL_ID)?.quantityRaw ?? 0n).toString(),
+          cargoCapacity: stake.resources.capacity.totalRaw.toString(),
           status,
           rates: status === 'Active' ? stake.resources.netProduction.map(rate => ({
             resource: String(rate.id), name: rate.name, unitsPerHour: rate.ratePerSecond * 3600,

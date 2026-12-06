@@ -109,9 +109,17 @@ if (!app.requestSingleInstanceLock()) {
         }
         return result;
       }, force);
-    const readClaimStakes = (faction, profile, force = false) => accountCache.get(
-      accountCacheKey('claim-stakes', faction, profile),
-      async () => (await getReferenceData()).loadClaimStakes(profile), force);
+    async function readClaimStakes(faction, profile, force = false) {
+      const key = accountCacheKey('claim-stakes', faction, profile);
+      const load = async () => (await getReferenceData()).loadClaimStakes(profile);
+      const snapshot = await accountCache.get(key, load, force);
+      // Refresh earlier snapshots once to populate the new columns and retain
+      // their existing data if z.ink is unavailable.
+      if (!force && snapshot.ok && snapshot.stakes.some(stake => stake.cargoCapacity === undefined)) {
+        return accountCache.get(key, load, true);
+      }
+      return snapshot;
+    }
     function profileFor(saved, faction) {
       const selected = ['MUD', 'ONI', 'USTUR'].includes(faction) ? faction : saved.faction;
       return { faction: selected, profile: saved.playerProfiles?.[selected] };

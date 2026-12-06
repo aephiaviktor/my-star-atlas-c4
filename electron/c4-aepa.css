@@ -30,8 +30,8 @@
 #aepa-raw th[aria-sort="ascending"] button,
 #aepa-raw th[aria-sort="descending"] button { color: #67b7ff; }
 
-#c4-fleet-columns:not([hidden]) { display: block; }
-#c4-fleet-columns[hidden] { display: none; }
+:is(#c4-fleet-columns, #c4-claim-stakes-columns):not([hidden]) { display: block; }
+:is(#c4-fleet-columns, #c4-claim-stakes-columns)[hidden] { display: none; }
 
 .primary-tabs .nav-subsection.c4-columns-closed {display:none!important;}
 .c4-copy-address {margin-left:8px;padding:2px 6px;font-size:10px;cursor:pointer;}
