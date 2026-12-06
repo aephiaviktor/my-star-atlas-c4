@@ -127,6 +127,19 @@ if (!app.requestSingleInstanceLock()) {
       }
       return { ...snapshot, needsColumns: needsColumns && !options.force };
     });
+    handle('crafting:daily', async (options = {}) => {
+      const { faction, profile } = profileFor(await settings.get(), options.faction);
+      if (!profile) return { error: 'Configure a C4 player profile in Settings.' };
+      if (options.source === 'processing') {
+        const force = options.force === true;
+        const snapshot = await readClaimStakes(faction, profile, force);
+        if (!force && snapshot.ok && snapshot.stakes.some(stake => stake.processors == null)) {
+          return readClaimStakes(faction, profile, true);
+        }
+        return snapshot;
+      }
+      return (await getReferenceData()).loadCrafting(profile);
+    });
     handle('fleet:list', async (options = {}) => {
       const { faction, profile } = profileFor(await settings.get(), options.faction);
       if (!profile) return { ok: false, error: 'Configure a C4 player profile' };
@@ -246,7 +259,7 @@ if (!app.requestSingleInstanceLock()) {
     handle('sdu:daily', (options = {}) => readScanning(options, true));
     handle('consumption:scanning', (options = {}) => readScanning(options, false));
     const empty = () => ({ ok: true, rows: [], fleets: [], resources: [], days: [], events: [], trades: [], rawTransactions: [], checkedAt: new Date().toISOString() });
-    for (const name of ['earnings:snapshot', 'earnings:cargo-allocation', 'marketplace:snapshot', 'marketplace:sync', 'sdu:consumption', 'crafting:daily', 'production:daily', 'consumption:crafting', 'consumption:upgrading', 'consumption:cargo', 'consumption:total', 'pcr:daily', 'inventory:daily', 'optimization:scanning', 'optimization:upgrading', 'telemetry:rpc-usage-day']) handle(name, empty);
+    for (const name of ['earnings:snapshot', 'earnings:cargo-allocation', 'marketplace:snapshot', 'marketplace:sync', 'sdu:consumption', 'production:daily', 'consumption:crafting', 'consumption:upgrading', 'consumption:cargo', 'consumption:total', 'pcr:daily', 'inventory:daily', 'optimization:scanning', 'optimization:upgrading', 'telemetry:rpc-usage-day']) handle(name, empty);
     handle('rpc-limiter:send-settings', () => ({ ok: false, error: 'Not connected in the empty C4 shell' }));
     win = new BrowserWindow({
       width: 1440, height: 920, minWidth: 1100, minHeight: 720,

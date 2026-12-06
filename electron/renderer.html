@@ -284,6 +284,32 @@
           </div>
 
           <div class="production-panel" data-production-panel="crafting">
+            <section id="c4-crafting-panel" hidden>
+              <div class="activity-filter-bar" role="group" aria-label="Crafting and processing source">
+                <button type="button" data-c4-crafting-source="starbase" aria-pressed="true">Starbase Crafting</button>
+                <button type="button" data-c4-crafting-source="hab" aria-pressed="false">Crafting Habs</button>
+                <button type="button" data-c4-crafting-source="processing" aria-pressed="false">Claim Stake Processing</button>
+              </div>
+              <section class="work-surface c4-crafting-surface" aria-labelledby="c4-crafting-title">
+                <h2 id="c4-crafting-title">Current Starbase Jobs</h2>
+                <p id="c4-crafting-status" class="activity-filter-note" role="status"></p>
+                <div class="fleet-table-wrap">
+                  <table class="fleet-table" aria-labelledby="c4-crafting-title">
+                    <thead><tr id="c4-crafting-headings"></tr></thead>
+                    <tbody id="c4-crafting-rows"></tbody>
+                  </table>
+                </div>
+                <section id="c4-crafting-habs" hidden>
+                  <h2 id="c4-crafting-habs-title">Owned Crafting Habs</h2>
+                  <div class="fleet-table-wrap">
+                    <table class="fleet-table" aria-labelledby="c4-crafting-habs-title">
+                      <thead><tr><th scope="col">Crafting Hab</th><th scope="col">System</th><th scope="col">Available job slots</th></tr></thead>
+                      <tbody id="c4-crafting-hab-rows"></tbody>
+                    </table>
+                  </div>
+                </section>
+              </section>
+            </section>
             <div class="activity-filter-bar">
               <label class="activity-filter">
                 <span>Starbase</span>
@@ -1893,6 +1919,7 @@
     <script src="./c4-claim-stake-names.js"></script>
     <script src="./c4-mining-geography-ui.js"></script>
     <script src="./c4-mining-ui.js"></script>
+    <script src="./c4-crafting-ui.js"></script>
     <script src="./renderer.js"></script>
     <script src="./c4-ptr-ui.js"></script>
     <script src="./c4-fleet-ui.js"></script>

@@ -1127,6 +1127,42 @@ select:focus {
   font-size: 12px;
 }
 
+#c4-crafting-panel:not([hidden]) ~ * {
+  display: none;
+}
+
+#c4-crafting-panel .activity-filter-bar {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+[data-c4-crafting-source][aria-pressed="true"] {
+  border-color: var(--accent-bright);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.c4-crafting-surface h2 {
+  font-size: 16px;
+  margin: 0 0 8px;
+}
+
+.c4-crafting-surface .activity-filter-note {
+  margin: 0 0 12px;
+}
+
+.c4-crafting-surface .fleet-table {
+  min-width: 0;
+}
+
+.c4-crafting-surface .fleet-table td {
+  white-space: pre-line;
+}
+
+#c4-crafting-habs {
+  margin-top: 20px;
+}
+
 .inventory-ledger-view-tabs {
   display: flex;
   gap: 8px;

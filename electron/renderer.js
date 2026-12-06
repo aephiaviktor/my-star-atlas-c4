@@ -5290,7 +5290,8 @@ async function refreshDailyProduction() {
   }
 }
 
-async function refreshDailyCrafting() {
+async function refreshDailyCrafting({ force = false } = {}) {
+  if (window.C4CraftingUI) return window.C4CraftingUI.refresh({ force });
   if (!hasInfluxSettings(latestSettings || getFormPayload())) {
     renderCraftingEmpty('Awaiting C4 data source');
     return;
@@ -10474,6 +10475,7 @@ function setActiveSection(section) {
 
 function refreshVisibleProductionSubtab() {
   if (currentSubtab === 'mining') return refreshDailyMining();
+  if (window.C4CraftingUI && currentSubtab === 'crafting') return refreshDailyCrafting();
   if (currentSubtab === 'consumption' && currentConsumptionSubtab === 'mining') return refreshConsMining();
   if (api.ptrTransactions && currentSubtab === 'scanning') return refreshDailySdu();
   if (api.ptrTransactions && currentSubtab === 'consumption' && currentConsumptionSubtab === 'scanning') return refreshConsScanning();
@@ -10539,7 +10541,7 @@ function refreshVisibleIdentity({ force = false } = {}) {
   if (currentSubtab === 'consumption') return refreshVisibleConsumptionIdentity({ force });
   if (currentSubtab === 'scanning') return refreshDailySdu();
   if (currentSubtab === 'mining') return refreshDailyMining();
-  if (currentSubtab === 'crafting') return refreshDailyCrafting();
+  if (currentSubtab === 'crafting') return refreshDailyCrafting({ force });
   if (currentSubtab === 'production') return refreshDailyProduction();
   if (currentSubtab === 'pct-charts') return refreshPcrCharts();
   if (currentSubtab === 'inventory') return refreshInventory();
@@ -10566,7 +10568,7 @@ function refreshCurrentVisibleData() {
   if (currentSection !== 'production') return Promise.resolve();
   if (currentSubtab === 'scanning') return refreshDailySdu({ force: true });
   if (currentSubtab === 'mining') return refreshDailyMining({ force: true });
-  if (currentSubtab === 'crafting') return refreshDailyCrafting();
+  if (currentSubtab === 'crafting') return refreshDailyCrafting({ force: true });
   if (currentSubtab === 'production') return refreshDailyProduction();
   if (currentSubtab === 'pct-charts') return refreshPcrCharts();
   if (currentSubtab === 'inventory') return refreshInventory();
@@ -10597,7 +10599,7 @@ function setActiveSubtab(subtab) {
   if (subtab === 'mining') {
     refreshDailyMining();
   }
-  if (subtab === 'crafting' && !latestCraftingResult && hasInfluxSettings(latestSettings || getFormPayload())) {
+  if (subtab === 'crafting' && (window.C4CraftingUI || (!latestCraftingResult && hasInfluxSettings(latestSettings || getFormPayload())))) {
     refreshDailyCrafting();
   }
   if (subtab === 'production' && !latestProductionResult && hasInfluxSettings(latestSettings || getFormPayload())) {
@@ -10682,6 +10684,7 @@ async function loadInitialState() {
   setText(profileLabel, normalizeFaction(settings.faction) || profileName || 'USTUR');
   setText(versionLabel, version);
   latestSettings = settings;
+  if (profileName === 'C4') window.enableC4CraftingUI();
   setFormValues(settings);
   updateFactionButtons(settings);
   updateSettingsStatus(settings);
