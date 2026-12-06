@@ -4,13 +4,54 @@
   const headings = body.closest('table').querySelector('thead tr');
   const storageKey = 'c4-claim-stakes-columns';
   let shownIdentity;
+  let replacingRows = false;
   let stakes = [];
   let emptyMessage = 'Awaiting Claim Stake data';
 
   const exactNumber = value => value == null ? '—' : BigInt(value).toLocaleString();
   const capacityText = (current, capacity) => `${exactNumber(current)} / ${exactNumber(capacity)}`;
+
+  function createNameCell(stake) {
+    const cell = document.createElement('td');
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'claim-stake-name';
+    input.dataset.stake = stake.key;
+    input.maxLength = 40;
+    input.autocomplete = 'off';
+    input.setAttribute('aria-label', `Name for ${stake.name} at ${stake.planet ?? 'unknown planet'} · ${stake.key.slice(-6)}`);
+    input.placeholder = stake.name;
+    input.title = 'Enter a custom name or clear the field to restore the default.';
+    let savedName = C4ClaimStakeNames.get(stake.key);
+    input.value = savedName;
+    input.addEventListener('blur', () => {
+      if (replacingRows) return;
+      if (input.value.trim() === savedName) {
+        input.value = savedName;
+        return;
+      }
+      try {
+        savedName = C4ClaimStakeNames.save(stake.key, input.value);
+      } catch {
+        status.textContent = 'Could not save this Claim Stake name.';
+        input.value = savedName;
+        return;
+      }
+      input.value = savedName;
+      window.C4MiningGeographyUI.refreshStakeNames();
+    });
+    input.addEventListener('keydown', event => {
+      if (event.isComposing || !['Enter', 'Escape'].includes(event.key)) return;
+      event.preventDefault();
+      if (event.key === 'Escape') input.value = savedName;
+      input.blur();
+    });
+    cell.append(input);
+    return cell;
+  }
+
   const columns = [
-    ['name', 'Name', stake => createTextCell(stake.name)],
+    ['name', 'Name', createNameCell],
     ['buildings', 'Buildings', stake => {
       if (!stake.buildings?.length) return createTextCell(stake.buildings ? 'None' : '—');
       const entries = stake.buildings.map(building => `${formatWholeNumber(building.quantity)} × ${building.name}`);
@@ -45,20 +86,37 @@
       heading.textContent = label;
       return heading;
     }));
+    let rows;
     if (!shown.length || !stakes.length) {
       const row = document.createElement('tr');
       row.className = 'empty-row';
       const cell = createTextCell(shown.length ? emptyMessage : 'Select columns in the sidebar');
       cell.colSpan = Math.max(shown.length, 1);
       row.append(cell);
-      body.replaceChildren(row);
-      return;
+      rows = [row];
+    } else {
+      rows = stakes.map(stake => {
+        const row = document.createElement('tr');
+        row.append(...shown.map(([, , createCell]) => createCell(stake)));
+        return row;
+      });
     }
-    body.replaceChildren(...stakes.map(stake => {
-      const row = document.createElement('tr');
-      row.append(...shown.map(([, , createCell]) => createCell(stake)));
-      return row;
-    }));
+    const active = document.activeElement;
+    const draft = active?.classList.contains('claim-stake-name') && body.contains(active)
+      ? { key: active.dataset.stake, value: active.value, start: active.selectionStart, end: active.selectionEnd }
+      : null;
+    // Replacing a focused editor fires blur while a snapshot is rendering.
+    replacingRows = true;
+    body.replaceChildren(...rows);
+    replacingRows = false;
+    if (draft) {
+      const input = body.querySelector(`.claim-stake-name[data-stake="${CSS.escape(draft.key)}"]`);
+      if (input) {
+        input.value = draft.value;
+        input.focus({ preventScroll: true });
+        input.setSelectionRange(draft.start, draft.end);
+      }
+    }
   }
 
   function showEmpty(message) {

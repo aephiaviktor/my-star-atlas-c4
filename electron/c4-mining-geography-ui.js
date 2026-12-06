@@ -12,12 +12,13 @@
   return { regions: [...regions.values()], systems: [...systems.values()], planets: [...planets.values()] };
  }
 
- function appendExtraction(grid, snapshot, stakes, consumption, selected) {
+ function appendExtraction(grid, snapshot, stakes, consumption, selected, stake) {
   const details = document.createElement('details');
   details.className = 'resource-card claim-stake-rates';
   details.open = selected;
   const summary = document.createElement('summary');
-  summary.textContent = consumption ? 'Claim Stake Consumption Rates' : 'Claim Stake Extraction Rates';
+  const ratesLabel = consumption ? 'Consumption Rates' : 'Extraction Rates';
+  summary.textContent = stake ? C4ClaimStakeNames.displayName(stake) + ' · ' + ratesLabel : 'Claim Stake ' + ratesLabel;
   const note = document.createElement('p');
   note.className = 'activity-filter-note';
   note.textContent = snapshot?.ok
@@ -62,9 +63,11 @@
 
  function createView(prefix,consumption){
  let state={region:'',system:'',planet:'',source:'',chart:'pie'},lastIdentity='';
+ let lastResult;
  const node=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
  function render(result){
   if(!result.geography)return;
+  lastResult = result;
   if(consumption&&!result.geography.regions.some(r=>r.id==='__unattributed__')){
    const unknown='__unattributed__';
    const entries=result.entries.map(e=>result.geography.planets.some(p=>p.id===e.planet&&p.system===e.system)?e:{...e,planet:unknown,system:unknown});
@@ -106,7 +109,7 @@
    const group = node('optgroup');
    group.label = 'Claim Stakes';
    group.append(new Option('All claim stakes', 'stakes'));
-   const stakeLabel = stake => (stake.planet ?? 'Unknown planet') + ' · ' + stake.name;
+   const stakeLabel = stake => (stake.planet ?? 'Unknown planet') + ' · ' + C4ClaimStakeNames.displayName(stake);
    const labels = new Map();
    for (const stake of visibleStakes) {
     const label = stakeLabel(stake);
@@ -138,8 +141,8 @@
   const metrics = document.getElementById(prefix + '-total-value').closest('.dashboard-grid');
   metrics.classList.toggle('mining-fleet-metrics-hidden', onlyStakes);
   if (!onlyFleets) {
-   const shown = state.source.startsWith('stake:') ? visibleStakes.filter(stake => stake.key === state.source.slice(6)) : visibleStakes;
-   appendExtraction(grid, result.claimStakes, shown, consumption, onlyStakes);
+   const stake = visibleStakes.find(stake => 'stake:' + stake.key === state.source);
+   appendExtraction(grid, result.claimStakes, stake ? [stake] : visibleStakes, consumption, onlyStakes, stake);
   }
   if (onlyStakes) return;
   const note=node('p',result.warning+' Daily averages use each resource’s recorded activity days (UTC), within the last 30 days.'+(result.issues.length?' '+result.issues.length+' unresolved cargo attribution(s).':''));note.style.gridColumn='1 / -1';grid.append(note);
@@ -183,8 +186,11 @@
   document.getElementById(countMetric+'-note').textContent='Recorded resources';
   if(scoped.length)root.C4MiningAccountingUI.appendEvidence(grid,scoped);
  }
- return {render};
+ return {render, refreshStakeNames() { if (lastResult) render(lastResult); }};
  }
  const mining=createView('mining',false),consumption=createView('consumption-mining',true);
- root.C4MiningGeographyUI={render:result=>(result.kind==='consumption'?consumption:mining).render(result)};
+ root.C4MiningGeographyUI={
+  render:result=>(result.kind==='consumption'?consumption:mining).render(result),
+  refreshStakeNames() { mining.refreshStakeNames(); consumption.refreshStakeNames(); },
+ };
 })(globalThis);

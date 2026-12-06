@@ -1899,6 +1899,16 @@ select:focus {
   white-space: normal;
 }
 
+.claim-stake-name {
+  width: 14rem;
+  min-height: 32px;
+  padding: 5px 8px;
+}
+
+.claim-stake-name::placeholder {
+  color: var(--muted);
+}
+
 .fleet-table th.earnings-sortable-th {
   cursor: pointer;
   user-select: none;
