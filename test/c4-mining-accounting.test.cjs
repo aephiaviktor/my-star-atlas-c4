@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { accountMining } = require('../electron/c4-mining-accounting');
+const { accountClaimStakeDeliveries } = require('../electron/c4-claim-stake-deliveries');
 const { miningReport } = require('../electron/c4-mining-report');
 const { miningPeriod, dailyMiningMaterials } = require('../electron/c4-mining-charts');
 
@@ -78,4 +79,54 @@ test('mining history retains unloads since PTR launch and charts the selected UT
   const [all] = dailyMiningMaterials(report.entries, report.geography, {}, miningPeriod(report.checkedAt, 'launch'));
   assert.equal(all.total, '12');
   assert.deepEqual(all.days[0], { label: '2026-11-21 UTC', value: '7' });
+});
+
+test('Claim Stake deliveries require unload evidence and exclude other possible cargo sources', async () => {
+  const pickupAt = '2026-12-05T23:59:30Z';
+  const unloadedAt = '2026-12-06T00:01:00Z';
+  const events = [];
+  function record(action, { stake, parameters, execution = 'Success', time = pickupAt, instance = 'creation' } = {}) {
+    events.push({ signature: 'tx-' + events.length, execution, time, events: [{
+      action, instructionIndex: 0, creationSignature: instance, fleetAddress: 'fleet',
+      label: 'Cargo', accounts: { claimStakeInstance: stake }, parameters,
+    }] });
+  }
+  const start = (stake, toLoad) => record('StartClaimStakesFleetTransfer', { stake, parameters: { toLoad } });
+  const exit = stake => record('ExitClaimStakesFleetTransfer', { stake });
+  const transfer = (toLoad, toUnload, time) => record('TransferCargoToFleet', {
+    time, parameters: { cargoHold: { __option: 'Some', value: { toLoad, toUnload } } },
+  });
+  record('CreateFleet');
+  transfer([['311', '25']], []);
+  start('a', [['311', '100'], ['352', '20'], ['327', '12']]);
+  record('ExitClaimStakesFleetTransfer', { stake: 'a', execution: 'Failed' });
+  exit('a');
+  exit('a'); // A later exit must not count the same queue again.
+  start('b', [['352', '20'], ['326', '10']]);
+  record('RecoverClaimStakesFleetTransfer', { stake: 'b' });
+  start('b', [['352', '20']]);
+  exit('b');
+  start('a', [['330', '50']]);
+  exit('a'); // A successful exit without an observed unload is not a delivery.
+  transfer([], [['311', '100'], ['352', '15'], ['327', '12']], unloadedAt);
+  events.push(events.at(-1)); // A replayed observation cannot count twice.
+  transfer([], [['311', '25']], unloadedAt);
+  record('DisbandFleet');
+  record('CreateFleet', { instance: 'recreated' });
+  transfer([], [['330', '50']], unloadedAt);
+  const deliveries = accountClaimStakeDeliveries(events);
+  assert.deepEqual(deliveries.map(({ claimStake, resource, quantity, time }) =>
+    [claimStake, resource, quantity, time]), [
+    ['a', '311', '75', unloadedAt],
+    ['a', '327', '12', unloadedAt],
+  ]);
+  const claimStakes = { ok: true, stakes: [{ key: 'a', systemId: 'system', planetId: 'planet' }] };
+  const report = await miningReport({ transactions: events, checkedAt: unloadedAt },
+    'production', {
+      load: async () => ({ resources: {}, geography: { regions: [], systems: [], planets: [] } }),
+      loadResources: async () => ({ 311: 'Iron Ore', 327: 'Coal' }),
+    }, { now: Date.parse(unloadedAt), claimStakes });
+  assert.deepEqual(report.entries, []);
+  assert.deepEqual(report.claimStakeDeliveries.map(({ resourceName, system, planet }) =>
+    [resourceName, system, planet]), [['Iron Ore', 'system', 'planet'], ['Coal', 'system', 'planet']]);
 });

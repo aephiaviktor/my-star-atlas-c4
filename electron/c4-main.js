@@ -197,9 +197,9 @@ if (!app.requestSingleInstanceLock()) {
           const references = await getReferenceData();
           const report = await require('./c4-mining-report').miningReport(history, kind, references, {
             findFleetComposition: entry => fleetHistory.findBeforeTransfer(faction, profile, entry),
+            claimStakes: await claimStakes,
           });
           report.identity = JSON.stringify(['zink-ptr', faction, profile]);
-          report.claimStakes = await claimStakes;
           if (syncWarning) report.warning = syncWarning + ' ' + report.warning;
           return report;
         } catch (error) {
