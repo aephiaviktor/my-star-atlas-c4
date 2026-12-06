@@ -1,11 +1,13 @@
 import { createSageContext } from '@aephia/atlas-kit/client';
 import { listCargoDefinitions } from '@aephia/atlas-kit/cargo';
+import { getClaimStakesByProfile, listClaimStakeDefinitions } from '@aephia/atlas-kit/claim-stakes';
 import { getStarSystem, getCelestialBody } from '@aephia/atlas-kit/world';
 import { getScanPatterns } from '@aephia/atlas-kit/scanning';
-import { createSolanaRpc } from '@solana/kit';
+import { address, createSolanaRpc } from '@solana/kit';
 
 const UNKNOWN_REGION = 'unresolved';
 const OPTIONS = { commitment: 'finalized' };
+const TIERS = ['one', 'two', 'three', 'four', 'five'];
 
 export function createMiningReferenceData() {
   const context = createSageContext({ cluster: 'zink-ptr', rpc: createSolanaRpc('https://testnet-rpc.z.ink') });
@@ -32,8 +34,42 @@ export function createMiningReferenceData() {
     return cargo;
   }
 
+  const readSystem = id => memo(systems, id, () => getStarSystem(context, id, OPTIONS));
+  const readBody = id => memo(bodies, id, () => getCelestialBody(context, id, OPTIONS));
+
   return {
     loadResources,
+    async loadClaimStakes(profile) {
+      const stakes = await getClaimStakesByProfile(context, address(profile), OPTIONS);
+      const checkedAt = new Date().toISOString();
+      if (!stakes.length) return { ok: true, checkedAt, stakes: [] };
+      const definitions = new Map((await listClaimStakeDefinitions(context)).map(row => [row.id, row]));
+      const rows = await Promise.all(stakes.map(async stake => {
+        const definition = definitions.get(stake.claimStakeDefinitionId);
+        const body = await readBody(stake.body.address);
+        const systemId = body?.system.address ?? null;
+        const system = systemId ? await readSystem(systemId) : null;
+        // A v0 instance's crew field is a nominal value rather than committed crew.
+        const status = stake.state.kind === 'active' && stake.constructionRemainingSeconds > 0n
+          ? 'Under construction' : stake.state.kind === 'active' ? 'Active'
+            : stake.state.kind === 'design' ? 'Design' : 'Deactivated';
+        return {
+          key: stake.address,
+          name: definition?.name ?? 'Claim Stake',
+          region: system?.regionId == null ? null : String(system.regionId),
+          systemId, system: system?.name ?? null,
+          planetId: stake.body.address, planet: body?.name ?? null,
+          tier: definition ? TIERS.indexOf(definition.tier) + 1 || null : null,
+          crew: stake.version >= 1 ? stake.neededCrew : null,
+          status,
+          rates: status === 'Active' ? stake.resources.netProduction.map(rate => ({
+            resource: String(rate.id), name: rate.name, unitsPerHour: rate.ratePerSecond * 3600,
+          })) : [],
+        };
+      }));
+      return { ok: true, checkedAt, stakes: rows.sort((a, b) =>
+        (a.planet ?? '').localeCompare(b.planet ?? '') || (a.tier ?? 0) - (b.tier ?? 0) || a.key.localeCompare(b.key)) };
+    },
     loadScanPatterns() {
       scanPatterns ??= getScanPatterns(context, OPTIONS).then(patterns =>
         Object.fromEntries(patterns.map(({ id, name }) => [id, name]))).catch(() => {
@@ -48,8 +84,8 @@ export function createMiningReferenceData() {
       const bodyIds = [...new Set(entries.map(entry => entry.planet))];
       const [resources, resolvedSystems, resolvedBodies] = await Promise.all([
         loadResources(),
-        Promise.all(systemIds.map(id => memo(systems, id, () => getStarSystem(context, id, OPTIONS)))),
-        Promise.all(bodyIds.map(id => memo(bodies, id, () => getCelestialBody(context, id, OPTIONS)))),
+        Promise.all(systemIds.map(readSystem)),
+        Promise.all(bodyIds.map(readBody)),
       ]);
       const systemRows = systemIds.map((id, i) => ({
         id, label: resolvedSystems[i]?.name ?? id,

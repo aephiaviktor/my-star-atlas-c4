@@ -97,9 +97,10 @@ if (!app.requestSingleInstanceLock()) {
     const snapshots = new DatabaseSync(path.join(app.getPath('userData'), 'fleet-snapshots.sqlite'));
     const fleetHistory = createFleetHistory(snapshots);
     app.on('will-quit', () => snapshots.close());
-    const fleetCache = createSessionCache();
-    const readFleet = (faction, profile, force = false) => fleetCache.get(
-      JSON.stringify(['zink-ptr', faction, profile]), async () => {
+    const accountCache = createSessionCache(snapshots);
+    const accountCacheKey = (kind, faction, profile) => JSON.stringify(['zink-ptr', kind, faction, profile]);
+    const readFleet = (faction, profile, force = false) => accountCache.get(
+      accountCacheKey('fleets', faction, profile), async () => {
         const result = await loadFleets(profile);
         try {
           fleetHistory.record(faction, profile, result);
@@ -108,10 +109,18 @@ if (!app.requestSingleInstanceLock()) {
         }
         return result;
       }, force);
+    const readClaimStakes = (faction, profile, force = false) => accountCache.get(
+      accountCacheKey('claim-stakes', faction, profile),
+      async () => (await getReferenceData()).loadClaimStakes(profile), force);
     function profileFor(saved, faction) {
       const selected = ['MUD', 'ONI', 'USTUR'].includes(faction) ? faction : saved.faction;
       return { faction: selected, profile: saved.playerProfiles?.[selected] };
     }
+    handle('claim-stakes:list', async (options = {}) => {
+      const { faction, profile } = profileFor(await settings.get(), options.faction);
+      if (!profile) return { ok: false, error: 'Configure a C4 player profile' };
+      return readClaimStakes(faction, profile, options.force === true);
+    });
     handle('fleet:list', async (options = {}) => {
       const { faction, profile } = profileFor(await settings.get(), options.faction);
       if (!profile) return { ok: false, error: 'Configure a C4 player profile' };
@@ -170,6 +179,7 @@ if (!app.requestSingleInstanceLock()) {
           const saved = await settings.get();
           const { faction, profile } = profileFor(saved, options.faction);
           if (!profile) return { ok: false, error: 'Configure a C4 player profile' };
+          const claimStakes = readClaimStakes(faction, profile, options.force === true);
           const ptrSync = await getPtrSync();
           let syncWarning;
           if (options.force === true) {
@@ -182,6 +192,7 @@ if (!app.requestSingleInstanceLock()) {
             findFleetComposition: entry => fleetHistory.findBeforeTransfer(faction, profile, entry),
           });
           report.identity = JSON.stringify(['zink-ptr', faction, profile]);
+          report.claimStakes = await claimStakes;
           if (syncWarning) report.warning = syncWarning + ' ' + report.warning;
           return report;
         } catch (error) {

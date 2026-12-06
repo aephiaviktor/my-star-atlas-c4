@@ -25,6 +25,10 @@
             <span class="nav-icon">FL</span>
             <span>My Fleets</span>
           </button>
+          <button class="nav-button nav-orange" type="button" data-section="claim-stakes" aria-pressed="false">
+            <span class="nav-icon">CS</span>
+            <span>My Claim Stakes</span>
+          </button>
           <button class="nav-button nav-blue active" type="button" data-section="production" aria-pressed="true">
             <span class="nav-icon">PC</span>
             <span>Production/Consumption</span>
@@ -88,7 +92,7 @@
           <div class="toolbar-tabs">
             <div class="subtab-bar toolbar-tab-group" data-toolbar-section="production" role="tablist" aria-label="Production and consumption views">
               <button class="subtab-button active" type="button" data-subtab="scanning" aria-selected="true">Scanning</button>
-              <button class="subtab-button" type="button" data-subtab="mining" aria-selected="false">Mining</button>
+              <button class="subtab-button" type="button" data-subtab="mining" aria-selected="false">Mining &amp; Extraction</button>
               <button class="subtab-button" type="button" data-subtab="crafting" aria-selected="false">Crafting</button>
               <button class="subtab-button" type="button" data-subtab="production" aria-selected="false">Production</button>
               <button class="subtab-button" type="button" data-subtab="consumption" aria-selected="false">Consumption</button>
@@ -97,6 +101,9 @@
             </div>
             <div class="subtab-bar toolbar-tab-group" data-toolbar-section="fleet" role="tablist" aria-label="Fleet views" hidden>
               <button class="subtab-button active" type="button" aria-selected="true">My Fleets</button>
+            </div>
+            <div class="subtab-bar toolbar-tab-group" data-toolbar-section="claim-stakes" role="tablist" aria-label="Claim Stake views" hidden>
+              <button class="subtab-button active" type="button" aria-selected="true">My Claim Stakes</button>
             </div>
             <div class="optimization-toolbar-tabs toolbar-tab-group" data-toolbar-section="optimization" aria-label="Optimization views" hidden>
               <div class="optimization-tab-row optimization-primary-tabs" role="tablist" aria-label="Optimization categories">
@@ -373,7 +380,7 @@
           <div class="production-panel" data-production-panel="consumption">
             <div class="consumption-subtab-bar" role="tablist" aria-label="Consumption views">
               <button class="consumption-subtab-button active" type="button" data-consumption-subtab="scanning" aria-selected="true">Scanning</button>
-              <button class="consumption-subtab-button" type="button" data-consumption-subtab="mining" aria-selected="false">Mining</button>
+              <button class="consumption-subtab-button" type="button" data-consumption-subtab="mining" aria-selected="false">Mining &amp; Extraction</button>
               <button class="consumption-subtab-button" type="button" data-consumption-subtab="cargo" aria-selected="false">Cargo</button>
               <button class="consumption-subtab-button" type="button" data-consumption-subtab="crafting" aria-selected="false">Crafting</button>
               <button class="consumption-subtab-button" type="button" data-consumption-subtab="upgrading" aria-selected="false">Upgrading</button>
@@ -829,6 +836,28 @@
                     <td colspan="4">No blockchain fleet data loaded</td>
                   </tr>
                 </tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+
+        <section class="section-view" data-section-panel="claim-stakes">
+          <section class="work-surface fleet-surface">
+            <div id="claim-stake-sync-status" class="fleet-sync-status" role="status">Awaiting Claim Stake data</div>
+            <div class="fleet-table-wrap">
+              <table class="fleet-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Name</th>
+                    <th scope="col">Region</th>
+                    <th scope="col">Planet</th>
+                    <th scope="col">Tier</th>
+                    <th scope="col">Crew</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Account</th>
+                  </tr>
+                </thead>
+                <tbody id="claim-stake-table-body"></tbody>
               </table>
             </div>
           </section>
@@ -1874,5 +1903,6 @@
     <script src="./renderer.js"></script>
     <script src="./c4-ptr-ui.js"></script>
     <script src="./c4-fleet-ui.js"></script>
+    <script src="./c4-claim-stakes-ui.js"></script>
   </body>
 </html>

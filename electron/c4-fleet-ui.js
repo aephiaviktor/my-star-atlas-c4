@@ -11,6 +11,27 @@ try {
  if (!current) c4FleetVisible.add('role');
  if (!current && !previous) c4FleetVisible.add('updated');
 } catch { c4FleetVisible = new Set(c4FleetColumns.map(column => column[0])); }
+function createC4AccountCell(address, label) {
+ const cell = createAccountCell(address);
+ const copy = document.createElement('button');
+ copy.type = 'button';
+ copy.className = 'c4-copy-address';
+ copy.textContent = 'Copy';
+ copy.setAttribute('aria-label', `Copy ${label} address ${address}`);
+ copy.onclick = async event => {
+  event.stopPropagation();
+  try {
+   await navigator.clipboard.writeText(address);
+   copy.textContent = 'Copied';
+  } catch {
+   copy.textContent = 'Copy failed';
+  }
+  setTimeout(() => { copy.textContent = 'Copy'; }, 1200);
+ };
+ cell.append(copy);
+ return cell;
+}
+
 function renderC4FleetRows(fleets, emptyMessage) {
  const shown=c4FleetColumns.filter(([key])=>c4FleetVisible.has(key));
  const table=fleetTableBody.closest('table'), head=document.createElement('tr');
@@ -19,7 +40,7 @@ function renderC4FleetRows(fleets, emptyMessage) {
  for(const fleet of fleets){const row=document.createElement('tr');for(const [key] of shown){let cell;
   if(key==='fleet')cell=createFleetCell(fleet);
   else if(key==='ownership'){cell=document.createElement('td');const pill=document.createElement('span');pill.className='state-pill '+(fleet.ownership==='Owned'?'ready':'warning');pill.textContent=fleet.ownership||'Unverified';cell.append(pill);}
-  else if(key==='account'){cell=createAccountCell(fleet.key);const copy=document.createElement('button');copy.type='button';copy.className='c4-copy-address';copy.textContent='Copy';copy.setAttribute('aria-label',`Copy fleet address ${fleet.key}`);copy.onclick=async event=>{event.stopPropagation();try{await navigator.clipboard.writeText(fleet.key);copy.textContent='Copied';}catch{copy.textContent='Copy failed';}setTimeout(()=>{copy.textContent='Copy';},1200);};cell.append(copy);}
+  else if(key==='account')cell=createC4AccountCell(fleet.key, 'fleet');
   else if(key==='updated')cell=createTextCell(fleet.updatedAt?new Date(fleet.updatedAt).toLocaleString():'Update failed');
   else if(key==='requiredCrew')cell=createTextCell(fleet.requiredCrew==null?'Required crew unavailable':BigInt(fleet.requiredCrew).toLocaleString());
   else if (key === 'role') {

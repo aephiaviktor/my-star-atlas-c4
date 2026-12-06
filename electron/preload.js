@@ -152,6 +152,7 @@ contextBridge.exposeInMainWorld('myStarAtlas', {
   getRpcLimiterStatus: () => ipcRenderer.invoke('rpc-limiter:get-status'),
   sendSettingsToRpcLimiter: (payload) => ipcRenderer.invoke('rpc-limiter:send-settings', payload),
   getFleets: (payload) => ipcRenderer.invoke('fleet:list', payload),
+  getClaimStakes: (payload) => ipcRenderer.invoke('claim-stakes:list', payload),
   getEarningsSnapshot: (payload) => ipcRenderer.invoke('earnings:snapshot', payload),
   recordEarningsRendererError: (payload) => ipcRenderer.invoke('diagnostic:earnings-renderer', payload),
   getCargoAllocation: (payload) => ipcRenderer.invoke('earnings:cargo-allocation', payload),

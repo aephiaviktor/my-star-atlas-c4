@@ -1,11 +1,41 @@
 'use strict';
-function createSessionCache({persist=()=>{}}={}) {
- const entries=new Map(),pending=new Map();
- return {get(key,loader,force=false){
-  if(pending.has(key))return pending.get(key);
-  if(!force&&entries.has(key))return Promise.resolve(entries.get(key));
-  const task=Promise.resolve().then(loader).then(value=>{persist(key,value);entries.set(key,value);return value;}).catch(()=>{const value={ok:false,error:'Refresh failed — data unavailable',checkedAt:new Date().toISOString()};entries.set(key,value);return value;}).finally(()=>pending.delete(key));
-  pending.set(key,task);return task;
- }};
+
+function createSessionCache(database) {
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS account_list_snapshot (
+      key TEXT PRIMARY KEY, value TEXT NOT NULL
+    ) WITHOUT ROWID
+  `);
+  const read = database.prepare('SELECT value FROM account_list_snapshot WHERE key = ?');
+  const write = database.prepare('INSERT OR REPLACE INTO account_list_snapshot VALUES (?, ?)');
+  const entries = new Map();
+  const pending = new Map();
+
+  return {
+    get(key, loader, force = false) {
+      if (pending.has(key)) return pending.get(key);
+      if (!entries.has(key)) {
+        const row = read.get(key);
+        if (row) {
+          try { entries.set(key, JSON.parse(row.value)); }
+          catch { /* Refresh an unreadable snapshot from chain. */ }
+        }
+      }
+      const cached = entries.get(key);
+      if (!force && cached) return Promise.resolve(cached);
+      const task = Promise.resolve().then(loader).then(value => {
+        if (!value?.ok) throw Error(value?.error || 'Data unavailable');
+        write.run(key, JSON.stringify(value));
+        entries.set(key, value);
+        return value;
+      }).catch(error => cached
+        ? { ...cached, cacheWarning: 'Refresh failed. Showing the saved snapshot.' }
+        : { ok: false, error: error.message || 'Refresh failed' }
+      ).finally(() => pending.delete(key));
+      pending.set(key, task);
+      return task;
+    },
+  };
 }
-module.exports={createSessionCache};
+
+module.exports = { createSessionCache };

@@ -1,6 +1,67 @@
 (function(root){
+ function extractionGeography(geography, stakes) {
+  const regions = new Map(geography.regions.map(row => [row.id, row]));
+  const systems = new Map(geography.systems.map(row => [row.id, row]));
+  const planets = new Map(geography.planets.map(row => [row.id, row]));
+  for (const stake of stakes) {
+   const region = stake.region ?? 'unresolved';
+   if (!regions.has(region)) regions.set(region, { id: region, label: stake.region == null ? 'Unresolved region' : 'Region ' + stake.region });
+   if (!systems.has(stake.systemId)) systems.set(stake.systemId, { id: stake.systemId, region, label: stake.system ?? 'Unresolved system' });
+   if (!planets.has(stake.planetId)) planets.set(stake.planetId, { id: stake.planetId, system: stake.systemId, label: stake.planet ?? stake.planetId });
+  }
+  return { regions: [...regions.values()], systems: [...systems.values()], planets: [...planets.values()] };
+ }
+
+ function appendExtraction(grid, snapshot, stakes, consumption, selected) {
+  const details = document.createElement('details');
+  details.className = 'resource-card claim-stake-rates';
+  details.open = selected;
+  const summary = document.createElement('summary');
+  summary.textContent = consumption ? 'Claim Stake Consumption Rates' : 'Claim Stake Extraction Rates';
+  const note = document.createElement('p');
+  note.className = 'activity-filter-note';
+  note.textContent = snapshot?.ok
+   ? `Configured net rates from z.ink · Snapshot ${new Date(snapshot.checkedAt).toLocaleString()}`
+     + (snapshot.cacheWarning ? ` · ${snapshot.cacheWarning}` : '')
+   : 'Claim Stake rates unavailable. Select Refresh data to retry.';
+  details.append(summary, note);
+  const rates = new Map();
+  for (const stake of stakes) {
+   for (const rate of stake.rates) {
+    const quantity = consumption ? -rate.unitsPerHour : rate.unitsPerHour;
+    if (!(quantity > 0)) continue;
+    const current = rates.get(rate.resource);
+    rates.set(rate.resource, { name: rate.name, total: (current?.total ?? 0) + quantity });
+   }
+  }
+  if (rates.size) {
+   const table = document.createElement('table');
+   table.className = 'c4-scan-table';
+   const head = table.createTHead().insertRow();
+   for (const label of ['Resource', 'Units / hour']) {
+    const column = document.createElement('th');
+    column.scope = 'col';
+    column.textContent = label;
+    head.append(column);
+   }
+   const body = table.createTBody();
+   const format = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+   for (const { name, total } of [...rates.values()].sort((a, b) => a.name.localeCompare(b.name))) {
+    const row = body.insertRow();
+    row.insertCell().textContent = name;
+    row.insertCell().textContent = format.format(total);
+   }
+   details.append(table);
+  } else if (snapshot?.ok) {
+   const empty = document.createElement('p');
+   empty.textContent = stakes.length ? 'No active rates for this selection.' : 'No Claim Stakes for this selection.';
+   details.append(empty);
+  }
+  grid.append(details);
+ }
+
  function createView(prefix,consumption){
- let state={region:'',system:'',planet:'',fleet:'',chart:'pie'},lastIdentity='';
+ let state={region:'',system:'',planet:'',source:'',chart:'pie'},lastIdentity='';
  const node=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
  function render(result){
   if(!result.geography)return;
@@ -9,8 +70,10 @@
    const entries=result.entries.map(e=>result.geography.planets.some(p=>p.id===e.planet&&p.system===e.system)?e:{...e,planet:unknown,system:unknown});
    result={...result,entries,geography:{...result.geography,regions:[...result.geography.regions,{id:unknown,label:'Unattributed'}],systems:[...result.geography.systems,{id:unknown,region:unknown,label:'Unattributed'}],planets:[...result.geography.planets,{id:unknown,system:unknown,label:'Unattributed'}]}};
   }
-  const geo=root.C4MiningCharts.activeGeography(result.entries,result.geography);
-  if(lastIdentity!==(result.identity||JSON.stringify(geo.regions))){state={region:'',system:'',planet:'',fleet:'',chart:state.chart};lastIdentity=result.identity||JSON.stringify(geo.regions);}
+  const miningGeo = root.C4MiningCharts.activeGeography(result.entries,result.geography);
+  const stakes = (result.claimStakes?.stakes ?? []).map(stake => ({ ...stake, systemId: stake.systemId ?? '__unknown_claim_stake_system__' }));
+  const geo = extractionGeography(miningGeo, stakes);
+  if(lastIdentity!==(result.identity||JSON.stringify(geo.regions))){state={region:'',system:'',planet:'',source:'',chart:state.chart};lastIdentity=result.identity||JSON.stringify(geo.regions);}
   const old=document.getElementById(prefix+'-starbase-filter').closest('.activity-filter-row')||document.getElementById(prefix+'-starbase-filter').parentElement.parentElement;old.style.display='none';
   let filters=document.getElementById('c4-'+prefix+'-filters');if(!filters){filters=node('div');filters.id='c4-'+prefix+'-filters';filters.style.cssText='display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:12px 0';old.after(filters);}filters.replaceChildren();
   const systems=geo.systems.filter(s=>!state.region||s.region===state.region);
@@ -18,19 +81,69 @@
   const planets=geo.planets.filter(p=>systems.some(s=>s.id===p.system)&&(!state.system||p.system===state.system));
   if(state.planet&&!planets.some(p=>p.id===state.planet))state.planet='';
   const rows=result.entries.filter(e=>(!state.system||e.system===state.system)&&(!state.planet||e.planet===state.planet)&&systems.some(s=>s.id===e.system));
-  // The filter groups fleet lifetimes by name. Transfer evidence keeps each lifetime's slot.
-  const fleets = [...new Set(rows.map(entry => entry.fleetName))]
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
-    .map(name => ({ id: name, label: name }));
-  if(state.fleet&&!fleets.some(f=>f.id===state.fleet))state.fleet='';
-  for(const [key,label,items] of [['region','regions',geo.regions],['system','systems',systems],['planet','planets',planets],['fleet','fleets',fleets]]){
+  for(const [key,label,items] of [['region','regions',geo.regions],['system','systems',systems],['planet','planets',planets]]){
    const select=node('select');select.style.cssText='width:auto;min-width:130px;max-width:210px;flex:0 1 170px';select.id='c4-'+prefix+'-'+key;select.setAttribute('aria-label',key);select.append(new Option('All '+label,''));for(const item of items)select.append(new Option(item.label,item.id));select.value=state[key];
    select.onchange=()=>{state[key]=select.value;if(key==='region'){state.system='';state.planet='';}if(key==='system')state.planet='';render(result);};filters.append(select);
   }
-  const toggle=node('div');toggle.id='c4-'+prefix+'-chart';toggle.className='earnings-chart-mode-switch';toggle.style.marginLeft='auto';toggle.setAttribute('role','group');toggle.setAttribute('aria-label','Chart type');
-  for(const mode of ['pie','bar']){const button=node('button',mode==='pie'?'Pie':'Bar');button.type='button';button.className='earnings-chart-mode-btn';button.classList.toggle('active',state.chart===mode);button.setAttribute('aria-pressed',String(state.chart===mode));button.setAttribute('data-c4-'+prefix+'-chart',mode);button.onclick=()=>{state.chart=mode;render(result);};toggle.append(button);}filters.append(toggle);
-  const grid=document.getElementById(prefix+'-chart-grid');grid.replaceChildren();const note=node('p',result.warning+' Daily averages use each resource’s recorded activity days (UTC), within the last 30 days.'+(result.issues.length?' '+result.issues.length+' unresolved cargo attribution(s).':''));note.style.gridColumn='1 / -1';grid.append(note);
-  const cards=root.C4MiningCharts.groupMining(result.entries,geo,state);
+  const visibleStakes = stakes.filter(stake => systems.some(system => system.id === stake.systemId)
+   && (!state.system || stake.systemId === state.system) && (!state.planet || stake.planetId === state.planet));
+  // The filter groups fleet lifetimes by name. Transfer evidence keeps each lifetime's slot.
+  const fleetNames = [...new Set(rows.map(entry => entry.fleetName))]
+   .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const source = node('select');
+  source.id = 'c4-' + prefix + '-fleet';
+  source.className = 'mining-source-filter';
+  source.setAttribute('aria-label', 'Fleets and Claim Stakes');
+  source.append(new Option('All fleets & claim stakes', ''));
+  if (fleetNames.length) {
+   const group = node('optgroup');
+   group.label = 'Fleets';
+   group.append(new Option('All fleets', 'fleets'));
+   for (const name of fleetNames) group.append(new Option(name, 'fleet:' + name));
+   source.append(group);
+  }
+  if (visibleStakes.length) {
+   const group = node('optgroup');
+   group.label = 'Claim Stakes';
+   group.append(new Option('All claim stakes', 'stakes'));
+   const stakeLabel = stake => (stake.planet ?? 'Unknown planet') + ' · ' + stake.name;
+   const labels = new Map();
+   for (const stake of visibleStakes) {
+    const label = stakeLabel(stake);
+    labels.set(label, (labels.get(label) ?? 0) + 1);
+   }
+   for (const stake of visibleStakes) {
+    const label = stakeLabel(stake);
+    const uniqueLabel = labels.get(label) > 1 ? label + ' · …' + stake.key.slice(-6) : label;
+    group.append(new Option(uniqueLabel, 'stake:' + stake.key));
+   }
+   source.append(group);
+  }
+  source.value = state.source;
+  if (source.selectedIndex < 0) source.value = state.source = '';
+  source.onchange = () => { state.source = source.value; render(result); };
+  filters.append(source);
+  const onlyStakes = state.source === 'stakes' || state.source.startsWith('stake:');
+  const onlyFleets = state.source === 'fleets' || state.source.startsWith('fleet:');
+  const fleet = state.source.startsWith('fleet:') ? state.source.slice(6) : '';
+  const filter = { ...state, fleet };
+  if (!onlyStakes) {
+   const toggle=node('div');toggle.id='c4-'+prefix+'-chart';toggle.className='earnings-chart-mode-switch';toggle.style.marginLeft='auto';toggle.setAttribute('role','group');toggle.setAttribute('aria-label','Chart type');
+   for(const mode of ['pie','bar']){const button=node('button',mode==='pie'?'Pie':'Bar');button.type='button';button.className='earnings-chart-mode-btn';button.classList.toggle('active',state.chart===mode);button.setAttribute('aria-pressed',String(state.chart===mode));button.setAttribute('data-c4-'+prefix+'-chart',mode);button.onclick=()=>{state.chart=mode;render(result);};toggle.append(button);}
+   filters.append(toggle);
+  }
+  const grid = document.getElementById(prefix + '-chart-grid');
+  grid.replaceChildren();
+  grid.classList.toggle('crafting-chart-grid-detail', !onlyStakes && state.chart === 'bar');
+  const metrics = document.getElementById(prefix + '-total-value').closest('.dashboard-grid');
+  metrics.classList.toggle('mining-fleet-metrics-hidden', onlyStakes);
+  if (!onlyFleets) {
+   const shown = state.source.startsWith('stake:') ? visibleStakes.filter(stake => stake.key === state.source.slice(6)) : visibleStakes;
+   appendExtraction(grid, result.claimStakes, shown, consumption, onlyStakes);
+  }
+  if (onlyStakes) return;
+  const note=node('p',result.warning+' Daily averages use each resource’s recorded activity days (UTC), within the last 30 days.'+(result.issues.length?' '+result.issues.length+' unresolved cargo attribution(s).':''));note.style.gridColumn='1 / -1';grid.append(note);
+  const cards=root.C4MiningCharts.groupMining(result.entries,miningGeo,filter);
   const format=value=>new Intl.NumberFormat(undefined,{maximumFractionDigits:0}).format(value);
   const colorFor=(segment,index)=>{
    const base=root.C4ResourceColors?.[segment.resourceName]?.color||root.getAssetChartColor(segment.resourceName,index);
@@ -40,7 +153,6 @@
    return '#'+[1,3,5].map(i=>Math.round(parseInt(base.slice(i,i+2),16)*(0.65+n*0.12)).toString(16).padStart(2,'0')).join('');
   };
   if(!cards.length)grid.append(node('p','No recorded mining activity for this selection.'));
-  grid.classList.toggle('crafting-chart-grid-detail',state.chart==='bar');
   if(state.chart==='pie')for(const card of cards){
    const positive=card.segments.filter(s=>s.dailyAverage>0);
    const pie={starbase:card.label,total:positive.reduce((n,s)=>n+s.dailyAverage,0),dailyAverage:card.dailyAverage,slices:positive.map((s,i)=>({...s,total:s.dailyAverage,color:colorFor(s,i)}))};
@@ -52,10 +164,10 @@
    element.title='Average per resource-active UTC day, last 30 days; signed transfer accounting';
    grid.append(element);
   }
-  if(state.chart==='bar')for(const material of root.C4MiningCharts.dailyMiningMaterials(result.entries,geo,state,result.checkedAt)){
+  if(state.chart==='bar')for(const material of root.C4MiningCharts.dailyMiningMaterials(result.entries,miningGeo,filter,result.checkedAt)){
    const element=root.createMiningDailyBarCard({...material,signed:consumption,color:root.C4ResourceColors?.[material.resource]?.color});element.classList.add('c4-'+prefix+'-card');grid.append(element);
   }
-  const scoped = rows.filter(entry => !state.fleet || entry.fleetName === state.fleet);
+  const scoped = rows.filter(entry => !fleet || entry.fleetName === fleet);
   const totals=new Map();for(const e of scoped){const r=totals.get(e.resource)||{name:e.resourceName,n:0n,days:new Set()};r.n+=BigInt(e.quantity);r.days.add(new Date(e.time).toISOString().slice(0,10));totals.set(e.resource,r);}
   const stats=[...totals.values()].map(r=>({...r,average:Number(r.n)/r.days.size}));
   const average=stats.reduce((n,r)=>n+r.average,0),total=stats.reduce((n,r)=>n+r.n,0n);

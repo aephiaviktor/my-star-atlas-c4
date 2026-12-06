@@ -2545,6 +2545,8 @@ function renderC4ScanActivity(result) {
 
 function renderMiningEmpty(message) {
   latestMiningResult = null;
+  document.getElementById('c4-mining-filters')?.remove();
+  miningTotalValue.closest('.dashboard-grid').classList.remove('mining-fleet-metrics-hidden');
   setText(miningAvgValue, '--');
   setText(miningAvgNote, message);
   setText(miningTotalValue, '--');
@@ -2981,6 +2983,8 @@ function renderProductionCharts(result) {
 
 function renderConsMiningEmpty(message) {
   latestConsMiningResult = null;
+  document.getElementById('c4-consumption-mining-filters')?.remove();
+  consMiningTotalValue.closest('.dashboard-grid').classList.remove('mining-fleet-metrics-hidden');
   setText(consMiningAvgValue, '--');
   setText(consMiningAvgNote, message);
   setText(consMiningTotalValue, '--');
@@ -5507,7 +5511,7 @@ function renderFleetSearch() {
     ? `Recent roles checked at ${formatCheckedAt(rolesCheckedAt)}`
     : archivedRolesCheckedAt ? `Role history last imported at ${formatCheckedAt(archivedRolesCheckedAt)}`
       : 'Select Refresh data to check fleet roles');
-  setFleetStatus(`${fleetStatus} · ${roleStatus}`);
+  setFleetStatus([fleetStatus, roleStatus, latestFleetResult.cacheWarning].filter(Boolean).join(' · '));
 }
 
 function renderFleets(result) {
@@ -5522,7 +5526,7 @@ function renderFleets(result) {
   const fleets = Array.isArray(result.fleets) ? result.fleets : [];
   if (!fleets.length) {
     renderFleetEmpty(`No ${normalizeFaction(latestSettings?.faction)} fleets found`);
-    setFleetStatus(`z.ink synced at ${formatCheckedAt(result.checkedAt)}`);
+    setFleetStatus([`z.ink synced at ${formatCheckedAt(result.checkedAt)}`, result.cacheWarning].filter(Boolean).join(' · '));
     return;
   }
 
@@ -5535,7 +5539,8 @@ async function refreshFleets({ force = false } = {}) {
     : 'unknown';
   if (typeof rendererTelemetryTrigger !== 'undefined') rendererTelemetryTrigger = 'unknown';
   const settings = { ...(latestSettings || getFormPayload()), trigger: telemetryTrigger, force, refreshRoles: true };
-  const faction = normalizeFaction(settings.faction);
+  const context = getRefreshContext();
+  const request = requestGuard.begin('fleet:list', context);
   if (!getActivePlayerProfile(settings)) {
     latestFleetResult = null;
     renderFleetEmpty(`No ${normalizeFaction(settings.faction)} player profile configured`);
@@ -5547,11 +5552,11 @@ async function refreshFleets({ force = false } = {}) {
   setFleetStatus('Reading current fleets and recent role evidence from z.ink…');
   try {
     const result = await api.getFleets(settings);
-    if (faction !== normalizeFaction((latestSettings || getFormPayload()).faction)) return;
+    if (!requestGuard.isCurrent(request, getRefreshContext())) return;
     renderFleets(result);
   } catch (error) {
     console.error(error);
-    if (faction !== normalizeFaction((latestSettings || getFormPayload()).faction)) return;
+    if (!requestGuard.isCurrent(request, getRefreshContext())) return;
     renderFleetEmpty('Fleet sync failed');
     setFleetStatus('z.ink fleet sync failed');
   }
@@ -10454,6 +10459,7 @@ function refreshVisibleProductionSubtab() {
 function refreshVisibleFactionViews() {
   if (currentSection === 'transactions') return window.refreshPtrTransactions?.();
   if (currentSection === 'fleet') return refreshFleets();
+  if (currentSection === 'claim-stakes') return window.refreshClaimStakes();
   if (currentSection === 'earnings') {
     if (currentEarningsSubtab === 'breakeven') return refreshBreakeven();
     if (currentEarningsSubtab === 'upgrading') return refreshEarningsUpgrading();
@@ -10484,6 +10490,7 @@ function refreshVisibleConsumptionIdentity({ force = false } = {}) {
 function refreshVisibleIdentity({ force = false } = {}) {
   if (currentSection === 'transactions') return window.refreshPtrTransactions?.();
   if (currentSection === 'fleet') return refreshFleets();
+  if (currentSection === 'claim-stakes') return window.refreshClaimStakes({ force });
   if (currentSection === 'earnings') {
     if (currentEarningsSubtab === 'marketplace') return refreshMarketplace({ sync: false });
     if (currentEarningsSubtab === 'breakeven') return refreshBreakeven({ force });
@@ -10511,6 +10518,7 @@ function refreshVisibleIdentity({ force = false } = {}) {
 function refreshCurrentVisibleData() {
   if (currentSection === 'transactions') return window.refreshPtrTransactions?.(true);
   if (currentSection === 'fleet') return refreshFleets({ force: true });
+  if (currentSection === 'claim-stakes') return window.refreshClaimStakes({ force: true });
   if (currentSection === 'earnings') {
     if (currentEarningsSubtab === 'marketplace') return refreshMarketplace({ sync: true });
     if (currentEarningsSubtab === 'breakeven') return refreshBreakeven({ force: true });

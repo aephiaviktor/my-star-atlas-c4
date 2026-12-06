@@ -1281,6 +1281,24 @@ select:focus {
   scrollbar-gutter: stable;
 }
 
+.mining-source-filter {
+  width: auto;
+  max-width: 100%;
+}
+
+.mining-fleet-metrics-hidden {
+  display: none;
+}
+
+.claim-stake-rates {
+  grid-column: 1 / -1;
+}
+
+.claim-stake-rates summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
 .resource-chart-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
