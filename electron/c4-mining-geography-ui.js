@@ -18,7 +18,10 @@
   const planets=geo.planets.filter(p=>systems.some(s=>s.id===p.system)&&(!state.system||p.system===state.system));
   if(state.planet&&!planets.some(p=>p.id===state.planet))state.planet='';
   const rows=result.entries.filter(e=>(!state.system||e.system===state.system)&&(!state.planet||e.planet===state.planet)&&systems.some(s=>s.id===e.system));
-  const fleets=[...new Map(rows.map(e=>[e.fleetInstance,{id:e.fleetInstance,label:e.fleetName+' · '+e.fleetCreatedSlot}])).values()];
+  // The filter groups fleet lifetimes by name. Transfer evidence keeps each lifetime's slot.
+  const fleets = [...new Set(rows.map(entry => entry.fleetName))]
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+    .map(name => ({ id: name, label: name }));
   if(state.fleet&&!fleets.some(f=>f.id===state.fleet))state.fleet='';
   for(const [key,label,items] of [['region','regions',geo.regions],['system','systems',systems],['planet','planets',planets],['fleet','fleets',fleets]]){
    const select=node('select');select.style.cssText='width:auto;min-width:130px;max-width:210px;flex:0 1 170px';select.id='c4-'+prefix+'-'+key;select.setAttribute('aria-label',key);select.append(new Option('All '+label,''));for(const item of items)select.append(new Option(item.label,item.id));select.value=state[key];
@@ -52,7 +55,7 @@
   if(state.chart==='bar')for(const material of root.C4MiningCharts.dailyMiningMaterials(result.entries,geo,state,result.checkedAt)){
    const element=root.createMiningDailyBarCard({...material,signed:consumption,color:root.C4ResourceColors?.[material.resource]?.color});element.classList.add('c4-'+prefix+'-card');grid.append(element);
   }
-  const scoped=rows.filter(e=>!state.fleet||e.fleetInstance===state.fleet);
+  const scoped = rows.filter(entry => !state.fleet || entry.fleetName === state.fleet);
   const totals=new Map();for(const e of scoped){const r=totals.get(e.resource)||{name:e.resourceName,n:0n,days:new Set()};r.n+=BigInt(e.quantity);r.days.add(new Date(e.time).toISOString().slice(0,10));totals.set(e.resource,r);}
   const stats=[...totals.values()].map(r=>({...r,average:Number(r.n)/r.days.size}));
   const average=stats.reduce((n,r)=>n+r.average,0),total=stats.reduce((n,r)=>n+r.n,0n);

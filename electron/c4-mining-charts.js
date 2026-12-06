@@ -9,10 +9,21 @@
   geo=activeGeography(entries,geo);
   const systems=geo.systems.filter(s=>!filter.region||s.region===filter.region);
   const planets=geo.planets.filter(p=>systems.some(s=>s.id===p.system)&&(!filter.system||p.system===filter.system));
-  const rows=entries.filter(e=>systems.some(s=>s.id===e.system)&&planets.some(p=>p.id===e.planet)&&(!filter.system||e.system===filter.system)&&(!filter.planet||e.planet===filter.planet)&&(!filter.fleet||(e.fleetInstance||e.fleetAddress)===filter.fleet));
+  const rows = entries.filter(entry =>
+   systems.some(system => system.id === entry.system) &&
+   planets.some(planet => planet.id === entry.planet) &&
+   (!filter.system || entry.system === filter.system) &&
+   (!filter.planet || entry.planet === filter.planet) &&
+   (!filter.fleet || entry.fleetName === filter.fleet));
   const cards=filter.planet?[...new Set(rows.map(e=>e.resource))].map(id=>({id,label:rows.find(e=>e.resource===id).resourceName})):filter.system?planets:filter.region?systems:geo.regions;
   return cards.map(card=>{const selected=rows.filter(e=>filter.planet?e.resource===card.id:filter.system?e.planet===card.id:filter.region?e.system===card.id:systems.find(s=>s.id===e.system)?.region===card.id);const values=new Map();
-   for(const e of selected){const id=filter.planet?(e.fleetInstance||e.fleetAddress):e.resource;const prev=values.get(id)||{id,label:filter.planet?(e.fleetCreatedSlot?e.fleetName+' · '+e.fleetCreatedSlot:e.fleetName):e.resourceName,quantity:'0'};prev.quantity=(BigInt(prev.quantity)+BigInt(e.quantity)).toString();values.set(id,prev);}
+   for (const entry of selected) {
+    const id = filter.planet ? entry.fleetName : entry.resource;
+    const label = filter.planet ? entry.fleetName : entry.resourceName;
+    const segment = values.get(id) ?? { id, label, quantity: '0' };
+    segment.quantity = (BigInt(segment.quantity) + BigInt(entry.quantity)).toString();
+    values.set(id, segment);
+   }
    const resourceDays=new Set(selected.map(e=>e.time&&new Date(e.time).toISOString().slice(0,10)).filter(Boolean));
    const segments=[...values.values()].map(segment=>{
     const days=filter.planet?resourceDays:new Set(selected.filter(e=>e.resource===segment.id).map(e=>e.time&&new Date(e.time).toISOString().slice(0,10)).filter(Boolean));
@@ -27,7 +38,9 @@
   const dates=Array.from({length:30},(_,i)=>new Date(end-(29-i)*86400000).toISOString().slice(0,10));
   const resources=new Map();
   for(const e of entries){
-   if(!systems.some(s=>s.id===e.system)||!active.planets.some(p=>p.id===e.planet)||filter.system&&e.system!==filter.system||filter.planet&&e.planet!==filter.planet||filter.fleet&&(e.fleetInstance||e.fleetAddress)!==filter.fleet)continue;
+   if (!systems.some(system => system.id === e.system) || !active.planets.some(planet => planet.id === e.planet) ||
+       (filter.system && e.system !== filter.system) || (filter.planet && e.planet !== filter.planet) ||
+       (filter.fleet && e.fleetName !== filter.fleet)) continue;
    const day=new Date(e.time).toISOString().slice(0,10);if(!dates.includes(day))continue;
    const r=resources.get(e.resource)||{resource:e.resourceName,total:0n,byDay:new Map()};
    r.total+=BigInt(e.quantity);r.byDay.set(day,(r.byDay.get(day)||0n)+BigInt(e.quantity));resources.set(e.resource,r);

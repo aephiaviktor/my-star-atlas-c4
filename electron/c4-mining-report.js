@@ -22,9 +22,9 @@ async function miningReport(history, kind, references, {
     };
   });
   const starbases = [...new Set(entries.map(e => e.starbase))].sort().map(value => ({ value, label: value }));
-  const fleets = [...new Map(entries.map(e => [
-    e.fleetInstance, { value: e.fleetInstance, label: `${e.fleetName} · ${e.fleetCreatedSlot}` },
-  ])).values()];
+  const fleets = [...new Set(entries.map(entry => entry.fleetName))]
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+    .map(name => ({ value: name, label: name }));
   const basis = kind === 'consumption'
     ? 'Mining-associated supply loads minus attributable returns'
     : 'Unloads linked to completed mining runs';
