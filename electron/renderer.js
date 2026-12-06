@@ -2811,10 +2811,11 @@ function createCraftingPieCard(pie) {
   const total = document.createElement('span');
   total.className = 'resource-card-total';
   const amount = pie.dailyAverage ?? pie.total;
+  const formatUnits = value => typeof value === 'bigint' ? formatWholeNumber(value) : formatDecimal(value);
   const describeSlice = slice => pie.unit
-    ? `${slice.label}: ${formatDecimal(slice.total)} ${pie.unit}`
+    ? `${slice.label}: ${formatUnits(slice.total)} ${pie.unit}`
     : `${slice.label}: ${formatWholeNumber(slice.dailyAverage ?? slice.total)} daily average`;
-  total.textContent = pie.unit ? `${formatDecimal(amount)} ${pie.unit}` : formatWholeNumber(amount);
+  total.textContent = pie.unit ? `${formatUnits(amount)} ${pie.unit}` : formatWholeNumber(amount);
   total.title = pie.unit ? total.textContent : `Daily average: ${total.textContent}`;
   header.appendChild(title);
   header.appendChild(total);
@@ -2828,7 +2829,7 @@ function createCraftingPieCard(pie) {
   svg.setAttribute('aria-label', pie.ariaLabel ?? `${pie.starbase} crafted output share`);
   let offset = -90;
   pie.slices.forEach((slice, index) => {
-    const share = pie.total > 0 ? (Number(slice.total) || 0) / pie.total : 0;
+    const share = pie.total > 0 ? (Number(slice.total) || 0) / Number(pie.total) : 0;
     const start = offset;
     const end = offset + share * 360;
     const visibleEnd = share >= 0.999 ? end - 0.01 : end;
@@ -2863,7 +2864,7 @@ function createCraftingPieCard(pie) {
     swatch.className = 'crafting-pie-swatch';
     swatch.style.background = slice.color || getPieColor(index, slice.label);
     const label = document.createElement('span');
-    const percent = pie.total > 0 ? Math.round((slice.total / pie.total) * 100) : 0;
+    const percent = pie.total > 0 ? Math.round((Number(slice.total) / Number(pie.total)) * 100) : 0;
     label.textContent = `${slice.label} ${percent}%`;
     item.title = describeSlice(slice);
     item.appendChild(swatch);
@@ -5280,7 +5281,8 @@ function createConsumptionBarCard(asset, fallbackIndex, options = {}) {
   return card;
 }
 
-async function refreshDailyProduction() {
+async function refreshDailyProduction({ force = false } = {}) {
+  if (window.C4ProductionUI) return window.C4ProductionUI.refresh({ force });
   if (!hasInfluxSettings(latestSettings || getFormPayload())) {
     renderProductionEmpty('Awaiting C4 data source');
     return;
@@ -10515,6 +10517,7 @@ function setActiveSection(section) {
 function refreshVisibleProductionSubtab() {
   if (currentSubtab === 'mining') return refreshDailyMining();
   if (window.C4CraftingUI && currentSubtab === 'crafting') return refreshDailyCrafting();
+  if (window.C4ProductionUI && currentSubtab === 'production') return refreshDailyProduction();
   if (currentSubtab === 'consumption' && currentConsumptionSubtab === 'mining') return refreshConsMining();
   if (api.ptrTransactions && currentSubtab === 'scanning') return refreshDailySdu();
   if (api.ptrTransactions && currentSubtab === 'consumption' && currentConsumptionSubtab === 'scanning') return refreshConsScanning();
@@ -10581,7 +10584,7 @@ function refreshVisibleIdentity({ force = false } = {}) {
   if (currentSubtab === 'scanning') return refreshDailySdu();
   if (currentSubtab === 'mining') return refreshDailyMining();
   if (currentSubtab === 'crafting') return refreshDailyCrafting({ force });
-  if (currentSubtab === 'production') return refreshDailyProduction();
+  if (currentSubtab === 'production') return refreshDailyProduction({ force });
   if (currentSubtab === 'pct-charts') return refreshPcrCharts();
   if (currentSubtab === 'inventory') return refreshInventory();
   return Promise.resolve();
@@ -10608,7 +10611,7 @@ function refreshCurrentVisibleData() {
   if (currentSubtab === 'scanning') return refreshDailySdu({ force: true });
   if (currentSubtab === 'mining') return refreshDailyMining({ force: true });
   if (currentSubtab === 'crafting') return refreshDailyCrafting({ force: true });
-  if (currentSubtab === 'production') return refreshDailyProduction();
+  if (currentSubtab === 'production') return refreshDailyProduction({ force: true });
   if (currentSubtab === 'pct-charts') return refreshPcrCharts();
   if (currentSubtab === 'inventory') return refreshInventory();
   if (currentSubtab === 'consumption') {
@@ -10641,7 +10644,7 @@ function setActiveSubtab(subtab) {
   if (subtab === 'crafting' && (window.C4CraftingUI || (!latestCraftingResult && hasInfluxSettings(latestSettings || getFormPayload())))) {
     refreshDailyCrafting();
   }
-  if (subtab === 'production' && !latestProductionResult && hasInfluxSettings(latestSettings || getFormPayload())) {
+  if (subtab === 'production' && (window.C4ProductionUI || (!latestProductionResult && hasInfluxSettings(latestSettings || getFormPayload())))) {
     refreshDailyProduction();
   }
   if (subtab === 'consumption') {
@@ -10723,7 +10726,10 @@ async function loadInitialState() {
   setText(profileLabel, normalizeFaction(settings.faction) || profileName || 'USTUR');
   setText(versionLabel, version);
   latestSettings = settings;
-  if (profileName === 'C4') window.enableC4CraftingUI();
+  if (profileName === 'C4') {
+    window.enableC4CraftingUI();
+    window.enableC4ProductionUI();
+  }
   setFormValues(settings);
   updateFactionButtons(settings);
   updateSettingsStatus(settings);

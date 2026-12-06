@@ -175,16 +175,8 @@
    const group = node('optgroup');
    group.label = 'Claim Stakes';
    group.append(new Option('All claim stakes', 'stakes'));
-   const stakeLabel = stake => (stake.planet ?? 'Unknown planet') + ' · ' + C4ClaimStakeNames.displayName(stake);
-   const labels = new Map();
-   for (const stake of visibleStakes) {
-    const label = stakeLabel(stake);
-    labels.set(label, (labels.get(label) ?? 0) + 1);
-   }
-   for (const stake of visibleStakes) {
-    const label = stakeLabel(stake);
-    const uniqueLabel = labels.get(label) > 1 ? label + ' · …' + stake.key.slice(-6) : label;
-    group.append(new Option(uniqueLabel, 'stake:' + stake.key));
+   for (const [key, label] of C4ClaimStakeNames.optionLabels(visibleStakes)) {
+    group.append(new Option(label, 'stake:' + key));
    }
    source.append(group);
   }

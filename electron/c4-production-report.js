@@ -1,0 +1,110 @@
+(function (root) {
+  const sources = [
+    { id: 'scanning', label: 'Scanning' },
+    { id: 'mining', label: 'Fleet mining' },
+    { id: 'extraction', label: 'Claim Stake deliveries' },
+    { id: 'starbase', label: 'Starbase Crafting' },
+    { id: 'hab', label: 'Crafting Habs' },
+  ];
+
+  function productionReport({ scanning, mining, crafting, regionLabels = new Map() }) {
+    const rows = new Map();
+    const regions = new Map(regionLabels);
+    const systems = new Map();
+    const planets = new Map();
+    for (const geography of [mining?.geography, crafting?.geography]) {
+      for (const { id, label } of geography?.regions ?? []) regions.set(id, label);
+      for (const system of geography?.systems ?? []) systems.set(system.id, system);
+      for (const planet of geography?.planets ?? []) planets.set(planet.id, planet.label);
+    }
+    const stakes = new Map();
+    for (const stake of mining?.claimStakes?.stakes ?? []) {
+      stakes.set(stake.key, stake);
+      if (stake.region && stake.regionLabel) regions.set(stake.region, stake.regionLabel);
+      if (stake.systemId && stake.system) systems.set(stake.systemId, {
+        id: stake.systemId, label: stake.system, region: stake.region,
+      });
+      if (stake.planetId && stake.planet) planets.set(stake.planetId, stake.planet);
+    }
+
+    function add({ date, cargoId, name, quantity, region, system, planet, source, recipe, recipeName, fleet, stake }) {
+      const units = BigInt(quantity);
+      if (units <= 0n) return;
+      const item = String(cargoId);
+      const regionId = region ?? systems.get(system)?.region;
+      const location = regionId != null && regionId !== 'unresolved' ? String(regionId) : null;
+      const entity = stake ? 'stake:' + stake : fleet ? 'fleet:' + fleet : null;
+      const key = JSON.stringify([date, item, location, system, planet, source, recipe, entity]);
+      const row = rows.get(key);
+      if (row) row.quantity += units;
+      else rows.set(key, {
+        date, cargoId: item, name, quantity: units, source,
+        region: location, system: system ?? null, planet: planet ?? null,
+        recipe: recipe ?? null, recipeName: recipeName ?? null, entity,
+        entityName: stake ? stakes.get(stake)?.name ?? 'Claim Stake' : fleet ?? null,
+      });
+    }
+
+    const lootNames = new Map((scanning?.loot ?? []).map(item => [String(item.cargoId), item.label]));
+    for (const row of scanning?.dailyLoot ?? []) add({
+      date: row.isoDate, cargoId: row.cargoId, name: lootNames.get(String(row.cargoId)),
+      quantity: row.quantity, region: row.regionId, source: 'scanning', fleet: row.fleetName || row.fleetAddress,
+    });
+    for (const row of mining?.entries ?? []) add({
+      date: new Date(row.time).toISOString().slice(0, 10), cargoId: row.resource, name: row.resourceName,
+      quantity: row.quantity, system: row.system, planet: row.planet, source: 'mining',
+      fleet: row.fleetName || row.fleetAddress,
+    });
+    for (const row of mining?.claimStakeDeliveries ?? []) {
+      const stake = stakes.get(row.claimStake);
+      if (!stake) continue;
+      add({
+        date: new Date(row.time).toISOString().slice(0, 10), cargoId: row.resource, name: row.resourceName,
+        quantity: row.netQuantity, region: stake.region, system: stake.systemId, planet: stake.planetId,
+        source: 'extraction', stake: stake.key,
+      });
+    }
+    for (const row of crafting?.baselines ?? []) {
+      const date = new Date(row.time).toISOString().slice(0, 10);
+      for (const item of row.items) add({
+        ...item, date, system: row.system, source: row.source, recipe: row.recipe, recipeName: row.recipeName,
+      });
+    }
+
+    const labels = { region: Object.fromEntries(regions), system: {}, planet: Object.fromEntries(planets) };
+    for (const [id, system] of systems) labels.system[id] = system.label;
+    return {
+      rows: [...rows.values()].map(row => ({ ...row, quantity: row.quantity.toString() })),
+      labels,
+    };
+  }
+
+  function summarizeProduction(rows) {
+    const items = new Map();
+    const activeDays = new Set();
+    let total = 0n;
+    for (const row of rows) {
+      const units = BigInt(row.quantity);
+      if (!items.has(row.cargoId)) items.set(row.cargoId, {
+        name: row.name ?? `Cargo #${row.cargoId}`, total: 0n, days: new Map(), sources: new Map(),
+      });
+      const item = items.get(row.cargoId);
+      if (row.name && !/^(?:Cargo|Resource) #/.test(row.name)) item.name = row.name;
+      item.total += units;
+      item.days.set(row.date, (item.days.get(row.date) ?? 0n) + units);
+      item.sources.set(row.source, (item.sources.get(row.source) ?? 0n) + units);
+      total += units;
+      activeDays.add(row.date);
+    }
+    return {
+      items: [...items.values()].sort((a, b) => a.total > b.total ? -1
+        : a.total < b.total ? 1 : a.name.localeCompare(b.name)),
+      total,
+      activeDays: activeDays.size,
+    };
+  }
+
+  const model = { productionReport, summarizeProduction, sources };
+  if (typeof module === 'object') module.exports = model;
+  else root.C4Production = model;
+})(globalThis);

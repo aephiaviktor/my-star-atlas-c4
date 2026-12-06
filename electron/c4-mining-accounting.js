@@ -1,5 +1,6 @@
 const SUPPLIES = new Set(['0', '1', '2']);
 const OTHER_ACTIVITY = /^(?:Warp|StartSubwarp|StopSubwarp|OpenScanSignal|Scan$|DetectSignal|ResolveSignal|RecoverSignal|EnterClaimStakesFleetTransfer)/;
+const UNKNOWN_CARGO = new Set(['AdminDepositCargoToFleet', 'RecoverSignal', 'RetrieveLoot', 'ResolveCombatRewards']);
 
 function cargoTransfers(event) {
   const transfers = [];
@@ -59,6 +60,13 @@ function accountMining(transactions) {
       }
       const state = states.get(instance);
       const accounts = event.accounts ?? {};
+      if (UNKNOWN_CARGO.has(event.action)) state.unknownCargo = true;
+      if (event.action === 'StartClaimStakesFleetTransfer') {
+        for (const [id] of event.parameters?.toLoad ?? []) state.loadedCargo.add(String(id));
+      }
+      if (event.action === 'TransferCargoWithinFleet' && event.parameters?.cargoPodTo === 1) {
+        state.loadedCargo.add(String(event.parameters.cargoId));
+      }
       if (event.action === 'DisbandFleet') {
         states.delete(instance);
         continue;
@@ -117,7 +125,7 @@ function accountMining(transactions) {
         }
         const origins = item.compartment === 'Cargo hold' ? state.minedOrigins.get(item.resource) : null;
         if (origins) {
-          if (origins.size === 1 && !state.loadedCargo.has(item.resource)) {
+          if (origins.size === 1 && !state.unknownCargo && !state.loadedCargo.has(item.resource)) {
             record(item, 'production', origins.values().next().value);
           } else {
             issues.push({ signature: tx.signature, time: tx.time, fleet: event.fleetAddress, resource: item.resource,

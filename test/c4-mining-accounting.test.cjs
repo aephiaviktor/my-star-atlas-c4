@@ -130,3 +130,30 @@ test('Claim Stake deliveries require unload evidence and exclude other possible 
   assert.deepEqual(report.claimStakeDeliveries.map(({ resourceName, system, planet }) =>
     [resourceName, system, planet]), [['Iron Ore', 'system', 'planet'], ['Coal', 'system', 'planet']]);
 });
+
+test('Production excludes possible Claim Stake returns and mining unloads with mixed cargo', () => {
+  const accounts = { starSystem: 'system', asteroid: 'asteroid', claimStakeInstance: 'stake' };
+  const time = '2026-12-06T11:00:00Z';
+  const actions = [
+    ['CreateFleet'],
+    ['StartClaimStakesFleetTransfer', { toUnload: [['311', '5']] }],
+    ['ExitClaimStakesFleetTransfer'],
+    ['StartClaimStakesFleetTransfer', { toLoad: [['311', '20']] }],
+    ['ExitClaimStakesFleetTransfer'],
+    ['TransferCargoToFleet', { cargoHold: { __option: 'Some', value: { toUnload: [['311', '13']] } } }],
+    ['TransferCargoToFleet', { cargoHold: { __option: 'Some', value: { toUnload: [['311', '7']] } } }],
+    ['StartMiningAsteroid', { resources: ['311', '312'] }],
+    ['StopMiningAsteroid'],
+    ['TransferCargoToFleet', { cargoHold: { __option: 'Some', value: { toUnload: [['311', '11'], ['312', '2']] } } }],
+    ['RecoverSignal'],
+    ['TransferCargoToFleet', { cargoHold: { __option: 'Some', value: { toUnload: [['312', '2']] } } }],
+  ];
+  const transactions = actions.map(([action, parameters], index) => ({
+    execution: 'Success', time, signature: 'sig-' + index,
+    events: [{ action, parameters, accounts, instructionIndex: 0, creationSignature: 'creation', fleetAddress: 'fleet' }],
+  }));
+  assert.deepEqual(accountClaimStakeDeliveries(transactions).map(row => [row.quantity, row.netQuantity]), [
+    ['13', '8'], ['7', '7'],
+  ]);
+  assert.deepEqual(accountMining(transactions).entries.map(row => [row.resource, row.quantity]), [['312', '2']]);
+});

@@ -127,28 +127,30 @@ if (!app.requestSingleInstanceLock()) {
       }
       return { ...snapshot, needsColumns: needsColumns && !options.force };
     });
-    handle('crafting:daily', async (options = {}) => {
-      const { profile } = profileFor(await settings.get(), options.faction);
+    async function readCrafting({ profile }, options, forProduction = false) {
       if (!profile) return { error: 'Configure a C4 player profile in Settings.' };
       const [ptr, references] = await Promise.all([getPtrSync(), getReferenceData()]);
-      if (!options.backfill) void ptr.captureCraftingProcesses(profile, { force: options.force === true });
+      if (!options.backfill && !forProduction) void ptr.captureCraftingProcesses(profile, { force: options.force === true });
       const report = await ptr.readCraftingActivity(profile, references.loadCraftingBudget, {
         force: options.force === true, backfill: options.backfill === true,
       });
       const { readCraftingOutput, resolveCraftingUnits } = await import('./c4-crafting-output.mjs');
       const { collections, ...history } = report;
       const [output, { requested, baselinePending, baselineWarning }] = await Promise.all([
-        readCraftingOutput(ptrStore, profile, collections, references.loadCraftingRecipes),
+        forProduction ? null : readCraftingOutput(ptrStore, profile, collections, references.loadCraftingRecipes),
         ptr.readCraftingBaseline(profile, collections),
       ]);
       const baselines = resolveCraftingUnits(requested,
-        await references.loadCraftingRecipes([...new Set(requested.map(row => row.recipe))]));
+        await references.loadCraftingRecipes([...new Set(requested.map(row => row.recipe))]),
+        { includeItems: forProduction });
       const knownBaselines = new Set(baselines.map(row => row.id));
       const baselineUnavailable = collections.filter(row => row.closed !== false && !knownBaselines.has(row.id))
         .map(({ time, source, system, recipe }) => ({ time, source, system, recipe }));
       const geography = await references.loadSystemGeography(collections);
       return { ...history, ...output, baselines, baselineUnavailable, baselinePending, baselineWarning, geography };
-    });
+    }
+    handle('crafting:daily', async (options = {}) =>
+      readCrafting(profileFor(await settings.get(), options.faction), options));
     handle('fleet:list', async (options = {}) => {
       const { faction, profile } = profileFor(await settings.get(), options.faction);
       if (!profile) return { ok: false, error: 'Configure a C4 player profile' };
@@ -215,34 +217,33 @@ if (!app.requestSingleInstanceLock()) {
         return { history: null, warning: 'Fleet history unavailable. ' + error.message };
       }
     }
+    async function readMining({ faction, profile }, options, kind, forProduction = false) {
+      if (!profile) return { ok: false, error: 'Configure a C4 player profile' };
+      try {
+        const [{ history, warning }, claimStakes, references] = await Promise.all([
+          readMiningHistory(profile, options.force === true),
+          readClaimStakes(faction, profile, options.force === true)
+            .catch(error => ({ ok: false, error: error.message })),
+          getReferenceData(),
+        ]);
+        const report = await require('./c4-mining-report').miningReport(history ?? { transactions: [] }, kind, references, {
+          findFleetComposition: forProduction ? undefined : entry => fleetHistory.findBeforeTransfer(faction, profile, entry),
+          claimStakes,
+        });
+        report.identity = JSON.stringify(['zink-ptr', faction, profile]);
+        if (warning) report.warning = history ? warning + ' ' + report.warning : warning;
+        report.historyUnavailable = !history;
+        report.syncWarning = warning;
+        return report;
+      } catch (error) {
+        return { ok: false, error: error.message };
+      }
+    }
     for (const [channel, kind] of [['mining:daily', 'production'], ['consumption:mining', 'consumption']]) {
-      handle(channel, async (options = {}) => {
-        try {
-          const saved = await settings.get();
-          const { faction, profile } = profileFor(saved, options.faction);
-          if (!profile) return { ok: false, error: 'Configure a C4 player profile' };
-          const [{ history, warning }, claimStakes, references] = await Promise.all([
-            readMiningHistory(profile, options.force === true),
-            readClaimStakes(faction, profile, options.force === true)
-              .catch(error => ({ ok: false, error: error.message })),
-            getReferenceData(),
-          ]);
-          const report = await require('./c4-mining-report').miningReport(history ?? { transactions: [] }, kind, references, {
-            findFleetComposition: entry => fleetHistory.findBeforeTransfer(faction, profile, entry),
-            claimStakes,
-          });
-          report.identity = JSON.stringify(['zink-ptr', faction, profile]);
-          if (warning) report.warning = history ? warning + ' ' + report.warning : warning;
-          report.historyUnavailable = !history;
-          return report;
-        } catch (error) {
-          return { ok: false, error: error.message };
-        }
-      });
+      handle(channel, async (options = {}) => readMining(profileFor(await settings.get(), options.faction), options, kind));
     }
     const { scanningReport } = require('./c4-scanning-report');
-    async function readScanning(options, includeLoot) {
-      const { profile } = profileFor(await settings.get(), options.faction);
+    async function readScanning({ profile }, options, includeLoot, forProduction = false) {
       if (!profile) return { ok: false, error: 'Configure a C4 player profile' };
       try {
         const ptr = await getPtrSync();
@@ -252,8 +253,8 @@ if (!app.requestSingleInstanceLock()) {
         let receipts, resources, xpAwards, patternNames;
         if (includeLoot) {
           receipts = await ptr.readScanReceipts(profile, activity.scans, activity.awards);
-          xpAwards = ptr.readScanXp(profile, activity.awards);
-          const hasPatterns = activity.scans.some(scan => scan.patternId != null);
+          if (!forProduction) xpAwards = ptr.readScanXp(profile, activity.awards);
+          const hasPatterns = !forProduction && activity.scans.some(scan => scan.patternId != null);
           if (receipts.size || hasPatterns) {
             const references = await getReferenceData().catch(() => null);
             [resources, patternNames] = await Promise.all([
@@ -276,10 +277,54 @@ if (!app.requestSingleInstanceLock()) {
         return { ok: false, error: error.message };
       }
     }
-    handle('sdu:daily', (options = {}) => readScanning(options, true));
-    handle('consumption:scanning', (options = {}) => readScanning(options, false));
+    handle('sdu:daily', async (options = {}) => readScanning(profileFor(await settings.get(), options.faction), options, true));
+    handle('consumption:scanning', async (options = {}) => readScanning(profileFor(await settings.get(), options.faction), options, false));
+    const { productionReport } = require('./c4-production-report');
+    let productionMiningCache;
+    handle('production:daily', async (options = {}) => {
+      const owner = profileFor(await settings.get(), options.faction);
+      if (!owner.profile) return { error: 'Configure a C4 player profile in Settings.' };
+      const identity = JSON.stringify(owner);
+      async function miningForProduction() {
+        await getPtrSync();
+        const checkedAt = ptrStore.checkedAt(owner.profile);
+        if (options.backfill && !options.force && productionMiningCache?.identity === identity &&
+            productionMiningCache.checkedAt === checkedAt) return productionMiningCache.report;
+        const report = await readMining(owner, options, 'production', true);
+        if (report.ok && !report.historyUnavailable && !report.syncWarning) {
+          productionMiningCache = { identity, checkedAt: ptrStore.checkedAt(owner.profile), report };
+        }
+        return report;
+      }
+      const [scanning, mining, crafting] = (await Promise.allSettled([
+        readScanning(owner, { ...options, fleetFilter: '', period: 'launch' }, true, true),
+        miningForProduction(),
+        readCrafting(owner, options, true),
+      ])).map(result => result.status === 'fulfilled' ? result.value : { error: String(result.reason?.message ?? result.reason) });
+      const regionLabels = scanning.dailyLoot?.some(row => row.regionId != null)
+        ? await getReferenceData().then(references => references.loadRegionLabels()).catch(() => undefined)
+        : undefined;
+      return {
+        ...productionReport({ scanning, mining, crafting, regionLabels }),
+        coverage: {
+          scanning: {
+            error: scanning.error, importing: scanning.needsBackfill, retry: scanning.retryBackfill, recoveries: scanning.recoveries,
+            verified: scanning.verifiedReceipts,
+          },
+          mining: {
+            error: mining.error ?? mining.syncWarning, imported: Boolean(mining.historyCheckedAt),
+            claimStakesUnavailable: mining.claimStakes?.ok === false,
+          },
+          crafting: {
+            error: crafting.error ?? crafting.warning ?? crafting.baselineWarning,
+            importing: (crafting.needsBackfill && !crafting.warning) || (crafting.baselinePending && !crafting.baselineWarning),
+            missing: crafting.baselineUnavailable?.length ?? 0,
+          },
+        },
+      };
+    });
     const empty = () => ({ ok: true, rows: [], fleets: [], resources: [], days: [], events: [], trades: [], rawTransactions: [], checkedAt: new Date().toISOString() });
-    for (const name of ['earnings:snapshot', 'earnings:cargo-allocation', 'marketplace:snapshot', 'marketplace:sync', 'sdu:consumption', 'production:daily', 'consumption:crafting', 'consumption:upgrading', 'consumption:cargo', 'consumption:total', 'pcr:daily', 'inventory:daily', 'optimization:scanning', 'optimization:upgrading', 'telemetry:rpc-usage-day']) handle(name, empty);
+    for (const name of ['earnings:snapshot', 'earnings:cargo-allocation', 'marketplace:snapshot', 'marketplace:sync', 'sdu:consumption', 'consumption:crafting', 'consumption:upgrading', 'consumption:cargo', 'consumption:total', 'pcr:daily', 'inventory:daily', 'optimization:scanning', 'optimization:upgrading', 'telemetry:rpc-usage-day']) handle(name, empty);
     handle('rpc-limiter:send-settings', () => ({ ok: false, error: 'Not connected in the empty C4 shell' }));
     win = new BrowserWindow({
       width: 1440, height: 920, minWidth: 1100, minHeight: 720,

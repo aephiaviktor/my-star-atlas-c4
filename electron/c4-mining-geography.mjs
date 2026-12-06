@@ -100,6 +100,7 @@ export function createMiningReferenceData() {
 
   return {
     loadResources,
+    loadRegionLabels,
     async loadCraftingBudget(profile) {
       const budget = await memo(careerBudgets, profile, () => getCareerXpBudgetForProfile(context, profile, OPTIONS));
       if (!budget) throw Error('Could not read the Career XP Budget for this profile.');

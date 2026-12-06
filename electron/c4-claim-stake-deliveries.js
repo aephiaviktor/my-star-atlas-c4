@@ -8,6 +8,7 @@ const UNKNOWN_CARGO_SOURCES = new Set([
 // bound until a later starbase unload proves that some of its cargo was delivered.
 function accountClaimStakeDeliveries(transactions) {
   const fleets = new Map();
+  const possibleDeposits = new Map();
   const seen = new Set();
   const entries = [];
 
@@ -21,10 +22,19 @@ function accountClaimStakeDeliveries(transactions) {
   for (const tx of transactions) {
     if (tx.execution !== 'Success' || !Number.isFinite(Date.parse(tx.time))) continue;
     for (const event of tx.events) {
-      if (!event.creationSignature || !event.fleetAddress) continue;
       const eventId = JSON.stringify([tx.signature, event.instructionIndex, event.innerIndex ?? null]);
       if (seen.has(eventId)) continue;
       seen.add(eventId);
+      const stake = event.accounts?.claimStakeInstance;
+      if (stake && event.action === 'StartClaimStakesFleetTransfer') {
+        for (const [id, amount] of event.parameters?.toUnload ?? []) {
+          // A queued deposit may have landed. Reserve the full amount until
+          // a later delivery proves more was picked up than could be returned stock.
+          const key = JSON.stringify([stake, String(id)]);
+          possibleDeposits.set(key, (possibleDeposits.get(key) ?? 0n) + BigInt(amount));
+        }
+      }
+      if (!event.creationSignature || !event.fleetAddress) continue;
       const instance = `${event.fleetAddress}:${event.creationSignature}`;
       if (event.action === 'CreateFleet') {
         fleets.set(instance, { cargo: new Map(), pending: null, untracked: new Set() });
@@ -37,7 +47,6 @@ function accountClaimStakeDeliveries(transactions) {
         continue;
       }
 
-      const stake = event.accounts?.claimStakeInstance;
       if (event.action === 'StartClaimStakesFleetTransfer') {
         fleet.pending = { stake, loads: event.parameters?.toLoad ?? [] };
       } else if (event.action === 'ExitClaimStakesFleetTransfer') {
@@ -73,8 +82,13 @@ function accountClaimStakeDeliveries(transactions) {
           for (const [source, upper] of sources) {
             const delivered = upper - remaining;
             if (source && delivered > 0n) {
+              const depositKey = JSON.stringify([source, resource]);
+              const deposited = possibleDeposits.get(depositKey) ?? 0n;
+              const returned = deposited < delivered ? deposited : delivered;
+              if (returned) possibleDeposits.set(depositKey, deposited - returned);
               entries.push({
                 claimStake: source, resource, quantity: delivered.toString(),
+                netQuantity: (delivered - returned).toString(),
                 signature: tx.signature, time: tx.time, slot: tx.slot,
                 fleetAddress: event.fleetAddress, fleetName: event.label,
                 fleetCreatedSlot: event.createdSlot, fleetInstance: instance,

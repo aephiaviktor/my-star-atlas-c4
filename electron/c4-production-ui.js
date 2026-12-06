@@ -1,0 +1,218 @@
+window.enableC4ProductionUI = () => {
+  const panel = document.querySelector('[data-production-panel="production"]');
+  const controls = panel.querySelector('#c4-production-controls');
+  const filters = Object.fromEntries([...controls.querySelectorAll('select')].map(select =>
+    [select.dataset.productionFilter, select]));
+  const buttons = controls.querySelectorAll('[data-c4-production-chart]');
+  const sourceNames = new Map(C4Production.sources.map(({ id, label }) => [id, label]));
+  const sourceColors = new Map(C4Production.sources.map(({ id }, index) => [id, getPieColor(index, null)]));
+  const dayMs = 86_400_000;
+  let chart = 'bar';
+  let identity, result, error, request, timer;
+
+  function setOptions(select, entries, allLabel) {
+    const selected = select.value;
+    select.replaceChildren(new Option(allLabel, ''));
+    const byName = (a, b) => a.label.localeCompare(b.label, undefined, { numeric: true });
+    for (const { id, label } of entries.sort(byName)) select.append(new Option(label, id));
+    if (entries.some(({ id }) => id === selected)) select.value = selected;
+  }
+
+  function matchingRows() {
+    let rows = result?.rows ?? [];
+    for (const [key, allLabel] of [
+      ['region', 'All regions'], ['system', 'All systems'], ['planet', 'All planets'], ['recipe', 'All recipes'],
+    ]) {
+      const entries = new Map();
+      for (const row of rows) {
+        const id = row[key];
+        if (!id || entries.has(id)) continue;
+        const label = key === 'recipe' ? row.recipeName : result?.labels?.[key]?.[id];
+        entries.set(id, { id, label: label ?? (key === 'region' ? `Region ${id}` : id) });
+      }
+      const select = filters[key];
+      setOptions(select, [...entries.values()], allLabel);
+      if (select.value) rows = rows.filter(row => row[key] === select.value);
+    }
+    if (filters.source.value) rows = rows.filter(row => row.source === filters.source.value);
+
+    const entities = new Map(rows.filter(row => row.entity).map(row => [row.entity, row]));
+    const fleets = new Map();
+    const stakes = [];
+    for (const [id, row] of entities) {
+      if (id.startsWith('fleet:')) fleets.set(row.entityName, row.entityName);
+      else stakes.push({ key: id.slice(6), name: row.entityName, planet: result.labels.planet[row.planet] });
+    }
+    const select = filters.entity;
+    const selected = select.value;
+    select.replaceChildren(new Option('All fleets & claim stakes', ''));
+    for (const { label, prefix, entries } of [
+      { label: 'Fleets', prefix: 'fleet:', entries: fleets },
+      { label: 'Claim Stakes', prefix: 'stake:', entries: C4ClaimStakeNames.optionLabels(stakes) },
+    ]) {
+      if (!entries.size) continue;
+      const group = document.createElement('optgroup');
+      group.label = label;
+      group.append(new Option('All ' + label.toLowerCase(), prefix));
+      for (const [id, name] of [...entries].sort((a, b) => a[1].localeCompare(b[1], undefined, { numeric: true }))) {
+        group.append(new Option(name, prefix + id));
+      }
+      select.append(group);
+    }
+    if ([...select.options].some(option => option.value === selected)) select.value = selected;
+    if (select.value === 'fleet:' || select.value === 'stake:') return rows.filter(row => row.entity?.startsWith(select.value));
+    return select.value ? rows.filter(row => row.entity === select.value) : rows;
+  }
+
+  function renderStatus() {
+    const coverage = result?.coverage;
+    const source = filters.source.value;
+    const notes = ['UTC'];
+    const details = [];
+    if (error) notes.push(error);
+    else if (request && !result) notes.push('Loading production…');
+    if (coverage && (!source || source === 'scanning')) {
+      const scan = coverage.scanning;
+      if (scan.error) notes.push('Scan loot unavailable');
+      if (scan.importing) notes.push('Importing scan history…');
+      if (scan.verified < scan.recoveries) notes.push(`${scan.verified} of ${scan.recoveries} scan recovery receipts verified`);
+      if (scan.error) details.push(scan.error);
+    }
+    if (coverage && (!source || source === 'mining' || source === 'extraction')) {
+      const mining = coverage.mining;
+      if (mining.error) {
+        notes.push('Mining history incomplete');
+        details.push(mining.error);
+      } else if (!mining.imported) notes.push('Select Refresh data to import fleet history');
+      if (source !== 'mining') {
+        if (mining.claimStakesUnavailable) notes.push('Claim Stake deliveries unavailable');
+        notes.push('Claim Stake deliveries exclude possible returns from recorded deposits');
+      }
+    }
+    if (coverage && (!source || source === 'starbase' || source === 'hab')) {
+      const crafting = coverage.crafting;
+      notes.push('Crafting uses base recipe yields');
+      if (crafting.error) {
+        notes.push('Crafting history incomplete');
+        details.push(crafting.error);
+      }
+      if (crafting.importing) notes.push('Importing crafting output…');
+      else if (crafting.missing) notes.push('Some crafting output quantities are unavailable');
+    }
+    if (coverage && (!source || source === 'extraction')) notes.push('Historical Claim Stake processing totals unavailable');
+    productionFilterNote.textContent = notes.join(' · ');
+    productionFilterNote.title = details.join('\n');
+  }
+
+  function render() {
+    const { start, end, label } = C4MiningCharts.miningPeriod(new Date().toISOString(), filters.period.value);
+    const first = new Date(start).toISOString().slice(0, 10);
+    const last = new Date(end).toISOString().slice(0, 10);
+    const { items, total, activeDays } = C4Production.summarizeProduction(matchingRows()
+      .filter(row => row.date >= first && row.date <= last));
+    renderStatus();
+    const average = activeDays ? (total + BigInt(Math.floor(activeDays / 2))) / BigInt(activeDays) : 0n;
+    setText(productionAvgValue, activeDays ? formatWholeNumber(average) : '—');
+    setText(productionAvgNote, activeDays ? `Across ${activeDays} active UTC ${activeDays === 1 ? 'day' : 'days'}` : 'Units per active day');
+    setText(productionTotalValue, activeDays ? formatWholeNumber(total) : '—');
+    setText(productionTotalNote, label);
+    setText(productionTopValue, items[0]?.name ?? '—');
+    setText(productionTopNote, 'Highest recorded volume');
+    setText(productionCountValue, formatWholeNumber(items.length));
+    setText(productionCountNote, 'Items with recorded output');
+
+    productionChartGrid.replaceChildren();
+    for (const button of buttons) {
+      const active = button.dataset.c4ProductionChart === chart;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
+    if (!items.length) {
+      const empty = document.createElement('div');
+      empty.className = 'chart-empty';
+      empty.textContent = error && !result ? error : request && !result
+        ? 'Loading production…' : 'No recorded output for this selection.';
+      productionChartGrid.append(empty);
+      return;
+    }
+    const dates = [];
+    for (let day = Math.floor(start / dayMs) * dayMs; day <= end; day += dayMs) {
+      dates.push(new Date(day).toISOString().slice(0, 10));
+    }
+    const coverage = result.coverage;
+    const partialSources = new Set();
+    if (coverage?.scanning.importing || coverage?.scanning.error) partialSources.add('scanning');
+    if (coverage?.mining.error) { partialSources.add('mining'); partialSources.add('extraction'); }
+    if (coverage?.crafting.importing || coverage?.crafting.error) { partialSources.add('starbase'); partialSources.add('hab'); }
+    const incomplete = filters.source.value ? partialSources.has(filters.source.value) : partialSources.size > 0;
+    const cards = items.map(({ name, total: quantity, days, sources }, index) => chart === 'pie'
+      ? createCraftingPieCard({
+        starbase: name, ariaLabel: `${name} output by source`, total: quantity, unit: 'units',
+        slices: [...sources].map(([id, total]) => ({ total, label: sourceNames.get(id), color: sourceColors.get(id) })),
+      })
+      : createMiningDailyBarCard({
+        resource: name, total: quantity, periodLabel: label,
+        days: dates.map(date => ({ label: date + ' UTC', value: days.get(date) ?? (incomplete ? null : 0n), incomplete })),
+      }, index));
+    productionChartGrid.append(...cards);
+  }
+
+  async function refresh({ force = false, backfill = false } = {}) {
+    const { faction, playerProfile } = getRefreshContext();
+    const key = JSON.stringify({ faction, playerProfile });
+    if (request?.key === key && !force) return;
+    clearTimeout(timer);
+    if (identity !== key) {
+      identity = key;
+      result = null;
+      for (const [field, select] of Object.entries(filters)) {
+        if (field !== 'period') select.value = '';
+      }
+    }
+    error = null;
+    if (!playerProfile) {
+      request = null;
+      error = 'Configure a C4 player profile in Settings.';
+      render();
+      return;
+    }
+    const token = { key };
+    request = token;
+    render();
+    let continueImport = false;
+    const isCurrent = () => request === token && key === JSON.stringify(getRefreshContext());
+    try {
+      const response = await api.getDailyProduction({ faction, force, backfill });
+      if (!isCurrent()) return;
+      if (!response || response.error) throw Error(response?.error ?? 'Production history is unavailable.');
+      result = response;
+      continueImport = result.coverage?.scanning.importing || result.coverage?.crafting.importing;
+    } catch (failure) {
+      if (isCurrent()) error = failure.message;
+    } finally {
+      if (isCurrent()) {
+        request = null;
+        render();
+        if (continueImport) timer = setTimeout(() => {
+          if (key === JSON.stringify(getRefreshContext())) void refresh({ backfill: true });
+        }, result.coverage.scanning.retry ? 8000 : 1500);
+      } else if (request === token) {
+        request = null;
+      }
+    }
+  }
+
+  for (const select of Object.values(filters)) select.addEventListener('change', render);
+  for (const button of buttons) button.addEventListener('click', () => {
+    chart = button.dataset.c4ProductionChart;
+    render();
+  });
+  filters.source.append(new Option('All sources', ''), ...C4Production.sources.map(({ id, label }) => new Option(label, id)));
+  filters.period.append(...C4MiningCharts.periods.map(([id, label]) => new Option(label, id)));
+  filters.period.value = 'launch';
+  panel.querySelector('#production-total-label').textContent = 'Production';
+  panel.classList.add('c4-production-layout');
+  controls.hidden = false;
+  window.C4ProductionUI = { refresh };
+  render();
+};

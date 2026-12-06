@@ -77,16 +77,22 @@ export async function readCraftingOutput(store, profile, collections, loadRecipe
   return { outputs: [...saved, ...added], unavailable };
 }
 
-export function resolveCraftingUnits(rows, definitions) {
+export function resolveCraftingUnits(rows, definitions, { includeItems = false } = {}) {
   const output = [];
   for (const { id, time, source, system, recipe, batches } of rows) {
     const definition = definitions.get(recipe);
     if (!definition) continue;
     const unitsPerBatch = definition.outputs.reduce((sum, item) => sum + item.quantityRaw, 0n);
     if (unitsPerBatch <= 0n) continue;
+    const batchCount = BigInt(batches);
     output.push({
       id, time, source, system, recipe, recipeName: definition.name,
-      quantity: (BigInt(batches) * unitsPerBatch).toString(),
+      quantity: (batchCount * unitsPerBatch).toString(),
+      ...(includeItems && {
+        items: definition.outputs.map(item => ({
+          cargoId: String(item.id), name: item.name, quantity: (batchCount * item.quantityRaw).toString(),
+        })),
+      }),
     });
   }
   return output;
