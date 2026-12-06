@@ -131,6 +131,7 @@ if (!app.requestSingleInstanceLock()) {
       const { profile } = profileFor(await settings.get(), options.faction);
       if (!profile) return { error: 'Configure a C4 player profile in Settings.' };
       const [ptr, references] = await Promise.all([getPtrSync(), getReferenceData()]);
+      if (!options.backfill) void ptr.captureCraftingProcesses(profile, { force: options.force === true });
       const report = await ptr.readCraftingActivity(profile, references.loadCraftingBudget, {
         force: options.force === true, backfill: options.backfill === true,
       });

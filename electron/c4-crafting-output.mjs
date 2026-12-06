@@ -7,6 +7,7 @@ const discriminator = Buffer.from(sage.getCraftingProcessDiscriminatorBytes());
 const decoder = sage.getCraftingProcessDecoder();
 const systemProgram = '11111111111111111111111111111111';
 const base58 = getBase58Decoder();
+const CAPTURE_INTERVAL_MS = 30_000;
 
 export function craftingProcessFilters(profile) {
   return [
@@ -89,6 +90,8 @@ export async function readCraftingOutput(store, profile, collections, loadRecipe
 export function createCraftingProcessWatcher(store, { rpc, url, connect = endpoint => new WebSocket(endpoint) }) {
   let profile, socket, retry, handshake;
   let status = 'inactive';
+  let disposed = false;
+  const captures = new Map();
 
   function disconnect() {
     clearTimeout(retry);
@@ -106,6 +109,7 @@ export function createCraftingProcessWatcher(store, { rpc, url, connect = endpoi
   }
 
   function save(value, context, owner) {
+    if (disposed) return;
     try {
       const observation = decodeCraftingProcessObservation(value, context?.slot, owner);
       if (observation) store.saveCraftingProcessObservation(owner, observation);
@@ -114,10 +118,29 @@ export function createCraftingProcessWatcher(store, { rpc, url, connect = endpoi
     }
   }
 
+  function capture(owner, { force = false } = {}) {
+    if (disposed || !owner) return Promise.resolve();
+    const previous = captures.get(owner);
+    if (previous?.pending || (!force && previous && Date.now() - previous.startedAt < CAPTURE_INTERVAL_MS)) {
+      return previous.task;
+    }
+    const current = { startedAt: Date.now(), pending: true };
+    current.task = rpc.call('getProgramAccounts', [program, {
+      commitment: 'finalized', encoding: 'base64', withContext: true, filters: craftingProcessFilters(owner),
+    }]).then(result => {
+      for (const value of result.value) save(value, result.context, owner);
+    }).catch(error => {
+      console.warn('Unable to capture active crafting processes:', error.message);
+    }).finally(() => { current.pending = false; });
+    captures.set(owner, current);
+    return current.task;
+  }
+
   function open() {
     status = 'connecting';
     const owner = profile;
     const filters = craftingProcessFilters(owner);
+    void capture(owner);
     let active;
     try { active = socket = connect(url); }
     catch { reconnect(); return; }
@@ -138,12 +161,8 @@ export function createCraftingProcessWatcher(store, { rpc, url, connect = endpoi
           subscription = message.result;
           clearTimeout(handshake);
           status = 'watching';
-          // Seed jobs already in progress after the subscription is active.
-          void rpc.call('getProgramAccounts', [program, {
-            commitment: 'finalized', encoding: 'base64', withContext: true, filters,
-          }]).then(result => {
-            if (socket === active) for (const value of result.value) save(value, result.context, owner);
-          }).catch(error => console.warn('Unable to seed crafting processes:', error.message));
+          // Cover activity during the gap between the initial read and subscription.
+          void capture(owner, { force: true });
           return;
         }
         if (message.method !== 'programNotification' || subscription == null || message.params?.subscription !== subscription) return;
@@ -159,6 +178,7 @@ export function createCraftingProcessWatcher(store, { rpc, url, connect = endpoi
   }
 
   return {
+    capture,
     watch(owner) {
       if (owner === profile) return;
       disconnect();
@@ -167,6 +187,6 @@ export function createCraftingProcessWatcher(store, { rpc, url, connect = endpoi
       else status = 'inactive';
     },
     status: () => status,
-    dispose() { this.watch(null); },
+    dispose() { disposed = true; this.watch(null); },
   };
 }

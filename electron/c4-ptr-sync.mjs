@@ -330,6 +330,9 @@ export function createPtrSync(store, { rpc = createPtrRpc() } = {}) {
     },
     readScanReceipts,
     readScanXp(profile, awards) { return attachScanXp(awards, store.scanReceiptObservations(profile)); },
+    captureCraftingProcesses(profile, options) {
+      return craftingWatcher.capture(address(profile), options);
+    },
     watchProductionAccounts(profile) {
       const owner = profile ? address(profile) : null;
       receiptWatcher.watch(owner);

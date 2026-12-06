@@ -71,6 +71,7 @@ test('fleet history survives a restart and isolates observations by lifetime and
   assert.equal(archive.findBeforeTransfer('ONI', 'profile', transfer(9, 11)).requiredCrew, '8');
   assert.equal(archive.findBeforeTransfer('MUD', 'other-profile', transfer(9, 11)).requiredCrew, '9');
   assert.equal(archive.findBeforeTransfer('USTUR', 'profile', transfer(9, 11)), null);
+  assert.equal(archive.findBeforeTransfer('MUD', 'profile', { fleetCreatedSlot: 9, slot: 11 }), null);
 });
 
 test('mining reports expose only compositions observed before the corresponding transfer', async t => {
@@ -106,4 +107,45 @@ test('mining reports expose only compositions observed before the corresponding 
   assert.equal(report.entries[0].fleetComposition.requiredCrew, '3');
   assert.equal(report.entries[0].fleetComposition.observedSlot, 10);
   assert.deepEqual(report.totals, [{ resource: '311', label: 'Iron', quantity: '8' }]);
+});
+
+test('claim stake deliveries retain the fleet address when the report reads SQLite', async t => {
+  const database = new DatabaseSync(':memory:');
+  t.after(() => database.close());
+  const archive = createFleetHistory(database);
+  archive.record('MUD', 'profile', snapshot(sample(10, '3')));
+  const event = (slot, action, parameters) => ({
+    slot, time: observedAt, signature: 'tx-' + slot, execution: 'Success',
+    events: [{
+      action, parameters, accounts: { claimStakeInstance: 'stake' }, creationSignature: 'creation',
+      fleetAddress: fleetKey, label: 'Hauler', createdSlot: 9, instructionIndex: 0,
+    }],
+  });
+  const transactions = [
+    event(9, 'CreateFleet'),
+    event(11, 'StartClaimStakesFleetTransfer', { toLoad: [['311', '8']] }),
+    event(12, 'ExitClaimStakesFleetTransfer'),
+    event(14, 'TransferCargoToFleet', {
+      cargoHold: { __option: 'Some', value: { toUnload: [['311', '8']] } },
+    }),
+  ];
+  const report = await miningReport(
+    { transactions, checkedAt: observedAt },
+    'production',
+    {
+      load: async () => ({ resources: {}, geography: {} }),
+      loadResources: async () => ({ 311: 'Iron' }),
+    },
+    {
+      now: Date.parse(observedAt),
+      claimStakes: { ok: true, stakes: [{ key: 'stake', systemId: 'system', planetId: 'planet' }] },
+      findFleetComposition: entry => archive.findBeforeTransfer('MUD', 'profile', entry),
+    },
+  );
+  assert.equal(report.claimStakeDeliveries.length, 1);
+  const [delivery] = report.claimStakeDeliveries;
+  assert.equal(delivery.fleetAddress, fleetKey);
+  assert.equal(delivery.fleetComposition.requiredCrew, '3');
+  assert.equal(delivery.resourceName, 'Iron');
+  assert.equal(delivery.quantity, '8');
 });

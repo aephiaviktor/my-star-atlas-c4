@@ -46,7 +46,7 @@ window.enableC4CraftingUI = () => {
     } else if (result?.needsBackfill || (request && !result)) {
       notes.push('Importing crafting history…');
     }
-    if (gaps.size) notes.push('Output quantities are missing from some crafting records.');
+    if (gaps.size && sourceOutputs.some(filtered)) notes.push('Totals cover jobs with captured output quantities.');
     if (!source.value) notes.push('Claim Stake processing totals unavailable.');
     craftingFilterNote.textContent = notes.join(' · ');
     craftingFilterNote.title = error ?? result?.warning ?? 'Output is reported on the UTC day the job was finalized.';
@@ -89,7 +89,7 @@ window.enableC4CraftingUI = () => {
       const empty = document.createElement('div');
       empty.className = 'chart-empty';
       empty.textContent = processing ? 'Historical Claim Stake processing output units are unavailable.'
-        : gaps.size ? 'Output quantities are unavailable for this selection.'
+        : gaps.size ? 'C4 has no recorded output quantities for these completed jobs. Keep C4 open while new jobs run.'
           : 'No recorded output units for this selection.';
       craftingChartGrid.append(empty);
       return;

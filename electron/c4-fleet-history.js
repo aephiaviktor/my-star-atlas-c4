@@ -45,7 +45,8 @@ function createFleetHistory(database) {
       }
     },
     findBeforeTransfer(faction, profile, { fleetAddress, fleetCreatedSlot, slot }) {
-      if (!Number.isSafeInteger(fleetCreatedSlot) || !Number.isSafeInteger(slot)) return null;
+      if (typeof fleetAddress !== 'string' || !fleetAddress ||
+          !Number.isSafeInteger(fleetCreatedSlot) || !Number.isSafeInteger(slot)) return null;
       // An account read shows the state at the end of its slot. A transfer in
       // that same slot may precede a composition change or even a recreation.
       const row = lookup.get(faction, profile, fleetAddress, fleetCreatedSlot, slot);

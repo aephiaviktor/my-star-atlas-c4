@@ -134,9 +134,11 @@ test('crafting reports actual recipe output units once after finalized completio
     assert.deepEqual(params[1].filters[1], { memcmp: { offset: 41, bytes: profile } });
   };
   socket.close = () => {};
+  let reads = 0;
   const watcher = createCraftingProcessWatcher(store, {
     url: 'wss://test.invalid', connect: () => socket,
     rpc: { async call(method, params) {
+      reads += 1;
       assert.equal(method, 'getProgramAccounts');
       assert.equal(params[1].withContext, true);
       return { context: { slot }, value: [value] };
@@ -144,11 +146,16 @@ test('crafting reports actual recipe output units once after finalized completio
   });
   t.after(() => watcher.dispose());
   watcher.watch(profile);
+  // Active jobs must be captured even if the WebSocket never connects.
+  await watcher.capture(profile);
+  assert.equal(reads, 1);
+  assert.equal(store.craftingProcessObservations(profile)[0].quantity, '120');
   socket.dispatchEvent(new Event('open'));
   socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ id: 1, result: 2 }) }));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(watcher.status(), 'watching');
-  assert.equal(store.craftingProcessObservations(profile)[0].quantity, '120');
+  assert.equal(reads, 2);
+  assert.equal(store.craftingProcessObservations(profile).length, 1);
   assert.equal(store.craftingProcessObservations(other).length, 0);
 
   const all = [completed, partial, archived];

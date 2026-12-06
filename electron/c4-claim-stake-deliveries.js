@@ -76,7 +76,8 @@ function accountClaimStakeDeliveries(transactions) {
               entries.push({
                 claimStake: source, resource, quantity: delivered.toString(),
                 signature: tx.signature, time: tx.time, slot: tx.slot,
-                fleetName: event.label, fleetCreatedSlot: event.createdSlot, fleetInstance: instance,
+                fleetAddress: event.fleetAddress, fleetName: event.label,
+                fleetCreatedSlot: event.createdSlot, fleetInstance: instance,
               });
             }
             if (!remaining) sources.delete(source);
