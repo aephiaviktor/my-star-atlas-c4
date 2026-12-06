@@ -1299,6 +1299,38 @@ select:focus {
   font-weight: 700;
 }
 
+.claim-stake-rates .crafting-pie-card,
+.claim-stake-rate-bars {
+  max-width: 35rem;
+}
+
+.claim-stake-rate-bars {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.claim-stake-rate-bars li {
+  display: grid;
+  grid-template-columns: minmax(8rem, 11rem) minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 12px;
+}
+
+.claim-stake-rate-track {
+  height: 12px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--panel-strong);
+}
+
+.claim-stake-rate-track > span {
+  display: block;
+  height: 100%;
+}
+
 .resource-chart-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

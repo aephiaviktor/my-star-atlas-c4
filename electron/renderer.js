@@ -2642,7 +2642,13 @@ function createMiningDailyBarCard(material, materialIndex = 0) {
 
     const bars = document.createElement('div');
     bars.className = 'resource-chart-bars';
-    bars.setAttribute('aria-label', `${material.resource} mined over the last 30 days`);
+    bars.setAttribute('aria-label', material.periodLabel
+      ? `${material.resource} · ${material.periodLabel} (UTC)`
+      : `${material.resource} mined over the last 30 days`);
+    if (material.periodLabel && material.days.length) {
+      bars.style.gridTemplateColumns = `32px repeat(${material.days.length}, minmax(0, 1fr))`;
+      bars.style.gap = `${Math.min(3, 90 / material.days.length)}px`;
+    }
     const axis=createYAxis(maxValue);
     if(minValue<0){const labels=[...axis.children];labels.forEach((label,i)=>{label.textContent=formatWholeNumber(maxValue-(maxValue-minValue)*i/Math.max(1,labels.length-1));});}
     bars.appendChild(axis);
@@ -2765,8 +2771,12 @@ function createCraftingPieCard(pie) {
   title.textContent = pie.starbase;
   const total = document.createElement('span');
   total.className = 'resource-card-total';
-  total.textContent = formatWholeNumber(pie.dailyAverage ?? pie.total);
-  total.title = `Daily average: ${formatWholeNumber(pie.dailyAverage ?? pie.total)}`;
+  const amount = pie.dailyAverage ?? pie.total;
+  const describeSlice = slice => pie.unit
+    ? `${slice.label}: ${formatDecimal(slice.total)} ${pie.unit}`
+    : `${slice.label}: ${formatWholeNumber(slice.dailyAverage ?? slice.total)} daily average`;
+  total.textContent = pie.unit ? `${formatDecimal(amount)} ${pie.unit}` : formatWholeNumber(amount);
+  total.title = pie.unit ? total.textContent : `Daily average: ${total.textContent}`;
   header.appendChild(title);
   header.appendChild(total);
 
@@ -2776,7 +2786,7 @@ function createCraftingPieCard(pie) {
   svg.setAttribute('class', 'crafting-pie-svg');
   svg.setAttribute('viewBox', '0 0 100 100');
   svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', `${pie.starbase} crafted output share`);
+  svg.setAttribute('aria-label', pie.ariaLabel ?? `${pie.starbase} crafted output share`);
   let offset = -90;
   pie.slices.forEach((slice, index) => {
     const share = pie.total > 0 ? (Number(slice.total) || 0) / pie.total : 0;
@@ -2787,7 +2797,7 @@ function createCraftingPieCard(pie) {
     path.setAttribute('d', createPieSlicePath(start, visibleEnd));
     path.setAttribute('fill', slice.color || getPieColor(index, slice.label));
     const title = document.createElementNS('http://www.w3.org/2000/svg', 'title');
-    title.textContent = `${slice.label}: ${formatWholeNumber(slice.dailyAverage ?? slice.total)} daily average`;
+    title.textContent = describeSlice(slice);
     path.appendChild(title);
     svg.appendChild(path);
 
@@ -2816,7 +2826,7 @@ function createCraftingPieCard(pie) {
     const label = document.createElement('span');
     const percent = pie.total > 0 ? Math.round((slice.total / pie.total) * 100) : 0;
     label.textContent = `${slice.label} ${percent}%`;
-    item.title = `${slice.label}: ${formatWholeNumber(slice.dailyAverage ?? slice.total)} daily average`;
+    item.title = describeSlice(slice);
     item.appendChild(swatch);
     item.appendChild(label);
     legend.appendChild(item);

@@ -1,11 +1,13 @@
 const { accountMining } = require('./c4-mining-accounting');
+const { miningPeriod } = require('./c4-mining-charts');
 
 async function miningReport(history, kind, references, {
   now = Date.now(), findFleetComposition = () => null,
 } = {}) {
   const ledger = accountMining(history.transactions);
-  const cutoff = now - 30 * 86400000;
-  const available = ledger.entries.filter(e => e.kind === kind && Date.parse(e.time) >= cutoff && Date.parse(e.time) <= now);
+  const checkedAt = new Date(now).toISOString();
+  const { start } = miningPeriod(checkedAt, 'launch');
+  const available = ledger.entries.filter(e => e.kind === kind && Date.parse(e.time) >= start && Date.parse(e.time) <= now);
   const { resources, geography } = await references.load(available);
   const labels = { 0: 'Ammunition', 1: 'Food', 2: 'Fuel', ...resources };
   const totals = new Map();
@@ -39,7 +41,7 @@ async function miningReport(history, kind, references, {
     totals: [...totals].map(([resource, quantity]) => ({
       resource, label: labels[resource] ?? `Resource #${resource}`, quantity: quantity.toString(),
     })),
-    issues: ledger.issues, starbases, fleets, geography, checkedAt: new Date(now).toISOString(), basis, warning,
+    issues: ledger.issues, starbases, fleets, geography, checkedAt, basis, warning,
   };
 }
 

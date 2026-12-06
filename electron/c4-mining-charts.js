@@ -1,4 +1,17 @@
 (function(root){
+ const DAY_MS = 86_400_000;
+ // ActivateFreshSelectedGame, slot 69,275,840.
+ const PTR_LAUNCH_AT = Date.UTC(2026, 10, 21, 20, 43);
+ const periods = [
+  ['7', 'Last 7 days'], ['14', 'Last 14 days'], ['30', 'Last 30 days'], ['launch', 'Since PTR 3.2 launch'],
+ ];
+ function miningPeriod(checkedAt, range = '30') {
+  const end = Date.parse(checkedAt);
+  const today = Math.floor(end / DAY_MS) * DAY_MS;
+  const [id, label] = periods.find(([value]) => value === range) ?? periods[2];
+  const start = id === 'launch' ? PTR_LAUNCH_AT : Math.max(PTR_LAUNCH_AT, today - (Number(id) - 1) * DAY_MS);
+  return { start, end, label };
+ }
  function activeGeography(entries,geo){
   const active=entries.filter(e=>BigInt(e.quantity)!==0n);
   const planets=geo.planets.filter(p=>active.some(e=>e.planet===p.id&&e.system===p.system));
@@ -31,21 +44,25 @@
    });
    return {...card,segments,dailyAverage:segments.reduce((n,s)=>n+s.dailyAverage,0)};}).filter(c=>c.segments.length);
  }
- function dailyMiningMaterials(entries,geo,filter={},checkedAt=new Date().toISOString()){
+ function dailyMiningMaterials(entries, geo, filter, { start, end }) {
   const active=activeGeography(entries,geo);
   const systems=active.systems.filter(s=>!filter.region||s.region===filter.region);
-  const end=Date.parse(checkedAt.slice(0,10)+'T00:00:00Z');
-  const dates=Array.from({length:30},(_,i)=>new Date(end-(29-i)*86400000).toISOString().slice(0,10));
+  const dates = [];
+  for (let day = Math.floor(start / DAY_MS) * DAY_MS; day <= end; day += DAY_MS) {
+   dates.push(new Date(day).toISOString().slice(0,10));
+  }
+  const availableDays = new Set(dates);
   const resources=new Map();
   for(const e of entries){
    if (!systems.some(system => system.id === e.system) || !active.planets.some(planet => planet.id === e.planet) ||
        (filter.system && e.system !== filter.system) || (filter.planet && e.planet !== filter.planet) ||
        (filter.fleet && e.fleetName !== filter.fleet)) continue;
-   const day=new Date(e.time).toISOString().slice(0,10);if(!dates.includes(day))continue;
+   const day=new Date(e.time).toISOString().slice(0,10);if(!availableDays.has(day))continue;
    const r=resources.get(e.resource)||{resource:e.resourceName,total:0n,byDay:new Map()};
    r.total+=BigInt(e.quantity);r.byDay.set(day,(r.byDay.get(day)||0n)+BigInt(e.quantity));resources.set(e.resource,r);
   }
   return [...resources.values()].map(r=>({resource:r.resource,total:r.total.toString(),days:dates.map(date=>({label:date+' UTC',value:(r.byDay.get(date)||0n).toString()}))}));
  }
- if(typeof module==='object')module.exports={groupMining,activeGeography,dailyMiningMaterials};else root.C4MiningCharts={groupMining,activeGeography,dailyMiningMaterials};
+ const charts = { groupMining, activeGeography, dailyMiningMaterials, miningPeriod, periods };
+ if(typeof module==='object')module.exports=charts;else root.C4MiningCharts=charts;
 })(globalThis);

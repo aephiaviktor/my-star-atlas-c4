@@ -120,7 +120,7 @@ function accountMining(transactions) {
           if (origins.size === 1 && !state.loadedCargo.has(item.resource)) {
             record(item, 'production', origins.values().next().value);
           } else {
-            issues.push({ signature: tx.signature, fleet: event.fleetAddress, resource: item.resource,
+            issues.push({ signature: tx.signature, time: tx.time, fleet: event.fleetAddress, resource: item.resource,
               reason: 'Unload has multiple possible origins or includes previously loaded cargo' });
           }
           continue;
