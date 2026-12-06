@@ -6,6 +6,7 @@ import { ZINK_PTR_GAME_ADDRESS as game, ZINK_PTR_PROGRAM_ADDRESSES } from '@aeph
 import { decodeRecord, DECODER_VERSION } from '../electron/c4-decoder.mjs';
 import { createPtrSync, PTR_START_SLOT } from '../electron/c4-ptr-sync.mjs';
 import { PtrStore } from '../electron/c4-ptr-store.js';
+import { createCraftingProcessWatcher, readCraftingOutput } from '../electron/c4-crafting-output.mjs';
 
 const base58 = getBase58Decoder();
 const key = number => base58.decode(new Uint8Array(32).fill(number));
@@ -105,4 +106,65 @@ test('the pinned binding decodes a Starbase collection without a Hab placeholder
   const [event] = decoded.events;
   assert.equal(event.action, 'CompleteCraftingProcess');
   assert.equal(event.accounts.craftingHabInstance, undefined);
+});
+
+test('crafting reports actual recipe output units once after finalized completion', async t => {
+  const store = new PtrStore(':memory:');
+  t.after(() => store.close());
+  const slot = PTR_START_SLOT + 4;
+  const completed = receipt(13, slot + 3, { atHab: true });
+  const partial = receipt(12, slot + 2, { atHab: true, closed: false });
+  const archived = receipt(11, slot - 1);
+  const bytes = sage.getCraftingProcessEncoder().encode({
+    version: 2, profile, recipe, system, starbasePlayer: profile, starbaseSeqId: 1, craftingHab: hab,
+    quantity: 120n, numCrew: 1, startTime: partial.blockTime - 100, endTime: completed.blockTime,
+    feeEscrow: 0n, feeRecipient: 0, feeGovernance: key(9),
+    feeSnapshot: { craftingFeeBps: 0, localMarketFeeBps: 0, localTreasuryShareBps: 0 },
+    inputs: { seqId: 1, storageCost: 0, amounts: new Map() },
+    completion: { fundedQuantity: 100n, collectedQuantity: 20n, fundedFee: 0n },
+  });
+  const value = { pubkey: process, account: {
+    owner: sageProgram, data: [Buffer.from(bytes).toString('base64'), 'base64'],
+  } };
+  const socket = new EventTarget();
+  socket.send = data => {
+    const { method, params } = JSON.parse(data);
+    assert.equal(method, 'programSubscribe');
+    assert.equal(params[1].commitment, 'finalized');
+    assert.deepEqual(params[1].filters[1], { memcmp: { offset: 41, bytes: profile } });
+  };
+  socket.close = () => {};
+  const watcher = createCraftingProcessWatcher(store, {
+    url: 'wss://test.invalid', connect: () => socket,
+    rpc: { async call(method, params) {
+      assert.equal(method, 'getProgramAccounts');
+      assert.equal(params[1].withContext, true);
+      return { context: { slot }, value: [value] };
+    } },
+  });
+  t.after(() => watcher.dispose());
+  watcher.watch(profile);
+  socket.dispatchEvent(new Event('open'));
+  socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ id: 1, result: 2 }) }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(watcher.status(), 'watching');
+  assert.equal(store.craftingProcessObservations(profile)[0].quantity, '120');
+  assert.equal(store.craftingProcessObservations(other).length, 0);
+
+  const all = [completed, partial, archived];
+  const sync = createPtrSync(store, { rpc: {
+    call: async () => all,
+    transactions: async signatures => signatures.map(signature => all.find(row => row.signature === signature).reply),
+  } });
+  const { collections } = await sync.readCraftingActivity(profile, async () => budget);
+  const loadRecipes = async ids => {
+    assert.deepEqual(ids, [recipe]);
+    return new Map([[recipe, { name: 'Fuel', outputs: [{ quantityRaw: 2n }, { quantityRaw: 3n }] }]]);
+  };
+  assert.deepEqual((await readCraftingOutput(store, profile, collections.filter(row => row.closed === false), loadRecipes)).outputs, []);
+  const report = await readCraftingOutput(store, profile, collections, loadRecipes);
+  assert.deepEqual(report.outputs.map(row => [row.recipeName, row.quantity, row.source]), [['Fuel', '600', 'hab']]);
+  assert.equal(report.unavailable.length, 1);
+  assert.equal(report.unavailable[0].source, 'starbase');
+  assert.deepEqual(await readCraftingOutput(store, profile, collections, () => assert.fail('cached unit totals should survive refresh')), report);
 });

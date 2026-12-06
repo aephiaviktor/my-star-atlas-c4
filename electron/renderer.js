@@ -2086,7 +2086,7 @@ function formatCheckedAt(value) {
 }
 
 function formatWholeNumber(value) {
-  return new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }).format(Number(value) || 0);
+  return new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }).format(typeof value === 'bigint' ? value : Number(value) || 0);
 }
 
 function formatDecimal(value, digits = 2) {
@@ -2668,10 +2668,12 @@ function createMiningDailyBarCard(material, materialIndex = 0) {
       const height = Math.max(3, Math.round((value / maxValue) * 100));
       const bar = document.createElement('div');
       bar.className = 'resource-chart-bar';
-      bar.title = `${day.label}: ${formatWholeNumber(value)}`;
+      bar.title = day.value === null ? `${day.label} · Output quantity unavailable`
+        : `${day.label}: ${formatWholeNumber(day.value)}${day.incomplete ? ' recorded · partial coverage' : ''}`;
       const fill = document.createElement('span');
       fill.className = 'resource-chart-fill';
       fill.style.height = `${height}%`;
+      if (day.value === null) fill.style.display = 'none';
       if(minValue<0){
        const range=maxValue-minValue,zero=maxValue/range*100;
        bar.style.position='relative';fill.style.position='absolute';fill.style.left='0';fill.style.right='0';
@@ -5330,12 +5332,14 @@ async function refreshDailyCrafting({ force = false } = {}) {
 }
 
 async function refreshDailyMining({ force = false } = {}) {
-
-  const identity = JSON.stringify([latestSettings?.faction, latestSettings?.playerProfiles]);
-  const faction = normalizeFaction(latestSettings?.faction);
-  const cached = getCachedFilterResult(faction, 'mining', selectedMiningStarbase, selectedMiningFleet);
-  if (cached?.checkedAt?.slice(0,10) === new Date().toISOString().slice(0,10)) {
-    renderMiningCharts(cached);
+  const context = getRefreshContext();
+  const request = requestGuard.begin('mining:daily', context);
+  const identity = JSON.stringify(['zink-ptr', context.faction, context.playerProfile]);
+  const previous = getCachedFilterResult(context.faction, 'mining', selectedMiningStarbase, selectedMiningFleet);
+  const cached = previous?.accounting && previous.identity === identity ? previous : null;
+  const initial = previous?.accounting ? cached : previous;
+  if (cached || initial?.checkedAt?.slice(0, 10) === new Date().toISOString().slice(0, 10)) {
+    renderMiningCharts(initial);
   } else {
     renderMiningEmpty('Loading mining data...');
   }
@@ -5346,11 +5350,20 @@ async function refreshDailyMining({ force = false } = {}) {
       starbaseFilter: selectedMiningStarbase,
       fleetFilter: selectedMiningFleet,
     });
-    if (identity !== JSON.stringify([latestSettings?.faction, latestSettings?.playerProfiles])) return;
-    renderMiningCharts(result);
+    if (!requestGuard.isCurrent(request, getRefreshContext())) return;
+    if (!result?.ok) throw Error(result?.error || 'C4 data unavailable');
+    renderMiningCharts(result.historyUnavailable && cached && !cached.historyUnavailable
+      ? { ...cached, claimStakes: result.claimStakes?.ok ? result.claimStakes : cached.claimStakes,
+        warning: `${result.warning} Showing the last loaded fleet report.` }
+      : result);
   } catch (error) {
     console.error(error);
-    if (!cached) renderMiningEmpty('C4 data unavailable');
+    if (!requestGuard.isCurrent(request, getRefreshContext())) return;
+    if (cached && !cached.historyUnavailable) {
+      renderMiningCharts({ ...cached, warning: `Refresh failed. Showing the last loaded report. ${error.message}` });
+    } else {
+      renderMiningEmpty(error.message || 'C4 data unavailable');
+    }
   }
 }
 
@@ -11001,12 +11014,14 @@ miningFleetFilter.addEventListener('change', () => {
 });
 
 craftingStarbaseFilter.addEventListener('change', () => {
+  if (window.C4CraftingUI) return window.C4CraftingUI.render();
   selectedCraftingStarbase = craftingStarbaseFilter.value;
   selectedCraftingRecipe = '';
   refreshDailyCrafting();
 });
 
 craftingRecipeFilter.addEventListener('change', () => {
+  if (window.C4CraftingUI) return window.C4CraftingUI.render();
   selectedCraftingRecipe = craftingRecipeFilter.value;
   refreshDailyCrafting();
 });

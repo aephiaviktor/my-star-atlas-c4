@@ -7,6 +7,7 @@ import { createRecentFleetRoles } from './c4-recent-fleet-roles.mjs';
 import { attachScanXp, createScanReceiptReader, createScanReceiptWatcher } from './c4-scanning-receipts.mjs';
 import { createScanningSync } from './c4-scanning-sync.mjs';
 import { createCraftingHistory } from './c4-crafting-history.mjs';
+import { createCraftingProcessWatcher } from './c4-crafting-output.mjs';
 
 export const PTR_START_SLOT = 69_275_841;
 const COMMITMENT = 'finalized';
@@ -238,7 +239,9 @@ export function createPtrSync(store, { rpc = createPtrRpc() } = {}) {
   const activityByProfile = new Map();
   const scanActivityByProfile = new Map();
   const readScanReceipts = createScanReceiptReader(store, rpc);
-  const receiptWatcher = createScanReceiptWatcher(store, PTR_RPC_URL.replace(/^https:/, 'wss:'));
+  const websocketUrl = PTR_RPC_URL.replace(/^https:/, 'wss:');
+  const receiptWatcher = createScanReceiptWatcher(store, websocketUrl);
+  const craftingWatcher = createCraftingProcessWatcher(store, { rpc, url: websocketUrl });
   const syncScanning = createScanningSync(store, {
     rpc, decodeEvidence, discoverFleets, commitment: COMMITMENT, startSlot: PTR_START_SLOT, batchSize: TRANSACTION_BATCH_SIZE,
   });
@@ -327,9 +330,13 @@ export function createPtrSync(store, { rpc = createPtrRpc() } = {}) {
     },
     readScanReceipts,
     readScanXp(profile, awards) { return attachScanXp(awards, store.scanReceiptObservations(profile)); },
-    watchScanReceipts(profile) { receiptWatcher.watch(profile ? address(profile) : null); },
+    watchProductionAccounts(profile) {
+      const owner = profile ? address(profile) : null;
+      receiptWatcher.watch(owner);
+      craftingWatcher.watch(owner);
+    },
     scanReceiptStatus: receiptWatcher.status,
-    dispose() { receiptWatcher.dispose(); },
+    dispose() { receiptWatcher.dispose(); craftingWatcher.dispose(); },
     recentFleetRoles(profile, fleets, archivedRoles, { refresh = false, force = false } = {}) {
       const owner = address(profile);
       return refresh || force

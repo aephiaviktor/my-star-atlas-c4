@@ -1,4 +1,4 @@
-import { createSageContext } from '@aephia/atlas-kit/client';
+import { createSageContext, ZINK_PTR_GAME_ADDRESS } from '@aephia/atlas-kit/client';
 import { listCargoDefinitions } from '@aephia/atlas-kit/cargo';
 import { getClaimStakesByProfile, listClaimStakeBuildingDefinitions, listClaimStakeDefinitions } from '@aephia/atlas-kit/claim-stakes';
 import { getRecipe } from '@aephia/atlas-kit/crafting';
@@ -43,7 +43,6 @@ export function createMiningReferenceData() {
   const context = createSageContext({ cluster: 'zink-ptr', rpc: createSolanaRpc('https://testnet-rpc.z.ink') });
   const systems = new Map();
   const bodies = new Map();
-  const recipes = new Map();
   const careerBudgets = new Map();
   let cargo, scanPatterns;
 
@@ -76,20 +75,21 @@ export function createMiningReferenceData() {
       if (!budget) throw Error('Could not read the Career XP Budget for this profile.');
       return budget.address;
     },
-    async loadCraftingLabels(collections) {
-      const recipeIds = [...new Set(collections.map(row => row.recipe))];
-      const systemIds = [...new Set(collections.map(row => row.system))];
-      const recipeNames = {};
+    async loadCraftingRecipes(recipeIds) {
+      const definitions = new Map();
       for (let offset = 0; offset < recipeIds.length; offset += 8) {
         await Promise.all(recipeIds.slice(offset, offset + 8).map(async id => {
-          const recipe = await memo(recipes, id, () => getRecipe(context, id, OPTIONS).then(row => ({ name: row.name })));
-          recipeNames[id] = recipe?.name ?? id;
+          const recipe = await getRecipe(context, id, OPTIONS).catch(() => null);
+          if (recipe?.game.address === ZINK_PTR_GAME_ADDRESS) definitions.set(id, recipe);
         }));
       }
-      const systemNames = Object.fromEntries(await Promise.all(systemIds.map(async id => [
+      return definitions;
+    },
+    async loadCraftingSystemNames(outputs) {
+      const systemIds = [...new Set(outputs.map(row => row.system))];
+      return Object.fromEntries(await Promise.all(systemIds.map(async id => [
         id, (await readSystem(id))?.name ?? id,
       ])));
-      return { recipeNames, systemNames };
     },
     async loadClaimStakes(profile) {
       const stakes = await getClaimStakesByProfile(context, address(profile), OPTIONS);

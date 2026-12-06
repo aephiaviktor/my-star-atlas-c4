@@ -37,13 +37,13 @@ if (!app.requestSingleInstanceLock()) {
     handle('settings:get', () => settings.get());
     let ptrStore, ptrSyncPromise, referencePromise;
     let ptrSync, stopping = false;
-    async function watchScanReceipts(saved) {
+    async function watchProductionAccounts(saved) {
       const profile = saved.playerProfiles?.[saved.faction];
       if (stopping || (!profile && !ptrSyncPromise)) return;
       const ptr = await getPtrSync();
-      if (!stopping) ptr.watchScanReceipts(profile);
+      if (!stopping) ptr.watchProductionAccounts(profile);
     }
-    const watchReceipts = saved => watchScanReceipts(saved).catch(() => {});
+    const watchReceipts = saved => watchProductionAccounts(saved).catch(() => {});
     handle('settings:save', async input => {
       const saved = await settings.save(input);
       void watchReceipts(saved);
@@ -134,7 +134,11 @@ if (!app.requestSingleInstanceLock()) {
       const report = await ptr.readCraftingActivity(profile, references.loadCraftingBudget, {
         force: options.force === true, backfill: options.backfill === true,
       });
-      return { ...report, ...(await references.loadCraftingLabels(report.collections)) };
+      const { readCraftingOutput } = await import('./c4-crafting-output.mjs');
+      const output = await readCraftingOutput(ptrStore, profile, report.collections, references.loadCraftingRecipes);
+      const systemNames = await references.loadCraftingSystemNames(output.outputs);
+      const { collections, ...history } = report;
+      return { ...history, ...output, systemNames };
     });
     handle('fleet:list', async (options = {}) => {
       const { faction, profile } = profileFor(await settings.get(), options.faction);
@@ -189,27 +193,38 @@ if (!app.requestSingleInstanceLock()) {
     });
     handle('rpc-limiter:get-status', () => ({ active: false }));
     handle('diagnostic:earnings-renderer', () => ({ ok: true }));
+    async function readMiningHistory(profile, force) {
+      const ptr = await getPtrSync();
+      let warning;
+      if (force) {
+        try { await ptr.sync(profile); }
+        catch (error) { warning = 'Fleet sync interrupted. ' + error.message; }
+      }
+      try {
+        return { history: await ptr.readHistory(profile), warning };
+      } catch (error) {
+        return { history: null, warning: 'Fleet history unavailable. ' + error.message };
+      }
+    }
     for (const [channel, kind] of [['mining:daily', 'production'], ['consumption:mining', 'consumption']]) {
       handle(channel, async (options = {}) => {
         try {
           const saved = await settings.get();
           const { faction, profile } = profileFor(saved, options.faction);
           if (!profile) return { ok: false, error: 'Configure a C4 player profile' };
-          const claimStakes = readClaimStakes(faction, profile, options.force === true);
-          const ptrSync = await getPtrSync();
-          let syncWarning;
-          if (options.force === true) {
-            try { await ptrSync.sync(profile); }
-            catch (error) { syncWarning = 'Sync interrupted. ' + error.message; }
-          }
-          const history = await ptrSync.readHistory(profile);
-          const references = await getReferenceData();
-          const report = await require('./c4-mining-report').miningReport(history, kind, references, {
+          const [{ history, warning }, claimStakes, references] = await Promise.all([
+            readMiningHistory(profile, options.force === true),
+            readClaimStakes(faction, profile, options.force === true)
+              .catch(error => ({ ok: false, error: error.message })),
+            getReferenceData(),
+          ]);
+          const report = await require('./c4-mining-report').miningReport(history ?? { transactions: [] }, kind, references, {
             findFleetComposition: entry => fleetHistory.findBeforeTransfer(faction, profile, entry),
-            claimStakes: await claimStakes,
+            claimStakes,
           });
           report.identity = JSON.stringify(['zink-ptr', faction, profile]);
-          if (syncWarning) report.warning = syncWarning + ' ' + report.warning;
+          if (warning) report.warning = history ? warning + ' ' + report.warning : warning;
+          report.historyUnavailable = !history;
           return report;
         } catch (error) {
           return { ok: false, error: error.message };

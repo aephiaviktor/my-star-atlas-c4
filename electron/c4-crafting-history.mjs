@@ -19,14 +19,17 @@ export function craftingCollections(decoded, transaction, profile, game) {
   const loaded = transaction.meta.loadedAddresses;
   const addresses = [...message.staticAccounts, ...(loaded?.writable ?? []), ...(loaded?.readonly ?? [])];
   return collections.map(event => {
-    const { craftingProcess, craftingHabInstance, recipe, system } = event.accounts;
+    const { craftingProcess, craftingHabInstance, recipe, system, starbasePlayer } = event.accounts;
     const index = addresses.indexOf(craftingProcess);
     const before = transaction.meta.preBalances?.[index];
     const after = transaction.meta.postBalances?.[index];
     const onlyAction = decoded.events.every(other => other === event || other.accounts?.craftingProcess !== craftingProcess);
     // A final collection closes the process. A successful partial collection leaves it funded.
     const closed = before > 0 && after != null && onlyAction ? Number(after) === 0 : null;
-    return { id: event.id, time: decoded.time, recipe, system, source: craftingHabInstance ? 'hab' : 'starbase', closed };
+    return {
+      id: event.id, time: decoded.time, slot: transaction.slot, recipe, system, starbasePlayer,
+      process: craftingProcess, hab: craftingHabInstance ?? null, source: craftingHabInstance ? 'hab' : 'starbase', closed,
+    };
   });
 }
 

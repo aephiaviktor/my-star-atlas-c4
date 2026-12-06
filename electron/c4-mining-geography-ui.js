@@ -51,7 +51,7 @@
   details.append(summary, note);
   const rates = new Map();
   for (const stake of stakes) {
-   for (const rate of stake.rates) {
+   for (const rate of stake.rates ?? []) {
     const quantity = consumption ? -rate.unitsPerHour : rate.unitsPerHour;
     if (!(quantity > 0)) continue;
     const current = rates.get(rate.resource);

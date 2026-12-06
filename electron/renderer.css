@@ -1127,34 +1127,26 @@ select:focus {
   font-size: 12px;
 }
 
-#c4-crafting-panel:not([hidden]) ~ * {
+[data-c4-crafting-filter][hidden] {
   display: none;
 }
 
-#c4-crafting-panel .activity-filter-bar {
+.c4-crafting-layout .activity-filter-bar {
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 8px 12px;
 }
 
-.c4-crafting-surface h2 {
-  font-size: 16px;
-  margin: 0 0 8px;
+.c4-crafting-layout .activity-filter {
+  grid-template-columns: auto minmax(0, 1fr);
+  flex: 1 1 190px;
 }
 
-.c4-crafting-surface .fleet-table {
-  min-width: 0;
+.c4-crafting-layout .activity-filter-note {
+  flex-basis: 100%;
 }
 
-#c4-crafting-chart:not(:empty) {
-  margin-bottom: 16px;
-}
-
-#c4-crafting-chart .resource-chart-bars {
-  height: 190px;
-}
-
-#c4-processing-history-note {
-  margin: 0 0 12px;
+.c4-crafting-layout .resource-chart-bars {
+  overflow: hidden;
 }
 
 .inventory-ledger-view-tabs {

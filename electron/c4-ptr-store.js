@@ -43,6 +43,15 @@ class PtrStore {
         profile TEXT NOT NULL, id TEXT NOT NULL, collection TEXT NOT NULL,
         PRIMARY KEY (profile, id)
       );
+      CREATE TABLE IF NOT EXISTS crafting_output (
+        profile TEXT NOT NULL, id TEXT NOT NULL, output TEXT NOT NULL,
+        PRIMARY KEY (profile, id)
+      );
+      CREATE TABLE IF NOT EXISTS crafting_process_observation (
+        profile TEXT NOT NULL, process TEXT NOT NULL, started_at INTEGER NOT NULL,
+        slot INTEGER NOT NULL, observation TEXT NOT NULL,
+        PRIMARY KEY (profile, process, started_at)
+      );
     `);
     const fleetColumns = this.db.prepare('PRAGMA table_info(fleet)').all();
     if (!fleetColumns.some(column => column.name === 'label')) {
@@ -213,6 +222,31 @@ class PtrStore {
   craftingCollections(profile) {
     return this.db.prepare('SELECT collection FROM crafting_collection WHERE profile = ?').all(profile)
       .map(row => JSON.parse(row.collection));
+  }
+
+  saveCraftingProcessObservation(profile, observation) {
+    this.db.prepare(`
+      INSERT INTO crafting_process_observation VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT (profile, process, started_at) DO UPDATE SET slot = excluded.slot, observation = excluded.observation
+      WHERE excluded.slot < crafting_process_observation.slot
+    `).run(profile, observation.process, observation.startedAt, observation.slot, JSON.stringify(observation));
+  }
+
+  craftingProcessObservations(profile) {
+    return this.db.prepare('SELECT observation FROM crafting_process_observation WHERE profile = ?')
+      .all(profile).map(row => JSON.parse(row.observation));
+  }
+
+  craftingOutputs(profile) {
+    return this.db.prepare('SELECT output FROM crafting_output WHERE profile = ?')
+      .all(profile).map(row => JSON.parse(row.output));
+  }
+
+  saveCraftingOutputs(profile, outputs) {
+    const insert = this.db.prepare('INSERT OR IGNORE INTO crafting_output VALUES (?, ?, ?)');
+    this.write(() => {
+      for (const output of outputs) insert.run(profile, output.id, JSON.stringify(output));
+    });
   }
 
   saveCraftingPage(profile, state, collections) {
