@@ -1927,7 +1927,7 @@ select:focus {
 .fleet-table td.claim-stake-buildings {
   min-width: 10rem;
   max-width: 20rem;
-  white-space: normal;
+  white-space: pre-line;
 }
 
 .claim-stake-name {

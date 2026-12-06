@@ -10,6 +10,28 @@
 
   const exactNumber = value => value == null ? '—' : BigInt(value).toLocaleString();
   const capacityText = (current, capacity) => `${exactNumber(current)} / ${exactNumber(capacity)}`;
+  const buildingPrefixes = new Map([
+    ['Crystal Resonator', 'Ext.'],
+    ['Exotic Matter', 'Ext.'],
+    ['Fluid Extraction', 'Ext.'],
+    ['Gas Condenser', 'Cond.'],
+    ['Mineral Laser', 'Ext.'],
+    ['Ore Breaker', 'Ext.'],
+    ['Vapor Beam', 'Ext.'],
+  ]);
+  const buildingSuffixes = { Extractor: 'Ext.', Farm: 'Ext.', Processor: 'Proc.' };
+
+  function shortBuildingName(name) {
+    const match = /^(.*?) Tier (\d+)$/.exec(name);
+    if (!match) return name;
+    const [, label, tier] = match;
+    const [family, resource] = label.split(' - ', 2);
+    const prefix = buildingPrefixes.get(family);
+    const shortLabel = prefix && resource
+      ? `${resource} ${prefix}`
+      : label.replace(/ (Extractor|Farm|Processor)$/, (_, type) => ` ${buildingSuffixes[type]}`);
+    return `${shortLabel} T${tier}`;
+  }
 
   function createNameCell(stake) {
     const cell = document.createElement('td');
@@ -54,10 +76,10 @@
     ['name', 'Name', createNameCell],
     ['buildings', 'Buildings', stake => {
       if (!stake.buildings?.length) return createTextCell(stake.buildings ? 'None' : '—');
-      const entries = stake.buildings.map(building => `${formatWholeNumber(building.quantity)} × ${building.name}`);
-      const cell = createTextCell(entries.join(', '));
+      const entries = stake.buildings.map(({ name, quantity }) => `${formatWholeNumber(quantity)} x ${shortBuildingName(name)}`);
+      const cell = createTextCell(entries.join('\n'));
       cell.classList.add('claim-stake-buildings');
-      cell.title = entries.join('\n');
+      cell.title = stake.buildings.map(({ name, quantity }) => `${formatWholeNumber(quantity)} x ${name}`).join('\n');
       return cell;
     }],
     ['region', 'Region', stake => createTextCell([stake.region, stake.system].filter(Boolean).join(' - ') || '—')],
