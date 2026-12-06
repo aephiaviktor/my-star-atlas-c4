@@ -202,3 +202,33 @@ test('scan breakdowns count attempts and positive drops and keep legacy rarity u
   assert.equal(focused.rows.at(-2).requested, null);
   assert.deepEqual([focused.rows.at(-1).requested, focused.rows.at(-1).awarded], ['20.87980881', '20']);
 });
+
+test('daily loot rolls up verified quantities without merging regions or fleet lifetimes', () => {
+  const recover = (id, fields = {}) => ({
+    id, kind: 'recovery', time: '2026-12-03T00:01:00Z', fleetAddress: 'fleet',
+    lifetimeId: 'first', label: 'SF-01', ...fields,
+  });
+  const scans = [
+    recover('previous-day', { time: '2026-12-02T23:59:00Z' }),
+    recover('large'), recover('same-day'), recover('different-region'), recover('legacy'),
+    recover('recreated', { lifetimeId: 'second' }), recover('no-quantity'), recover('no-receipt'),
+  ];
+  const loot = (quantity, regionId) => ({ cargoId: 7, quantity, regionId });
+  const receipts = new Map([
+    ['previous-day', loot('5', 1)], ['large', loot('9007199254740993', 1)], ['same-day', loot('2', 1)],
+    ['different-region', loot('3', 2)], ['legacy', loot('4')], ['recreated', loot('8', 1)],
+    ['no-quantity', loot('0', 1)],
+  ]);
+  const source = { scans, receipts, checkedAt: time };
+  const report = scanningReport(source, '', Date.parse(time), 7);
+  assert.deepEqual(report.dailyLoot.map(row => [row.isoDate, row.lifetimeId, row.regionId, row.cargoId, row.quantity]), [
+    ['2026-12-02', 'first', 1, 7, '5'],
+    ['2026-12-03', 'first', 1, 7, '9007199254740995'],
+    ['2026-12-03', 'first', 2, 7, '3'],
+    ['2026-12-03', 'first', null, 7, '4'],
+    ['2026-12-03', 'second', 1, 7, '8'],
+  ]);
+  assert.equal(report.loot[0].quantity, '9007199254741015');
+  const filtered = scanningReport(source, '["fleet","second"]', Date.parse(time), 7);
+  assert.deepEqual(filtered.dailyLoot, [report.dailyLoot.at(-1)]);
+});

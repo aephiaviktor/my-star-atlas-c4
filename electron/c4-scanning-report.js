@@ -40,6 +40,7 @@ function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {}
   let total = 0, completed = 0, hits = 0, misses = 0, recoveries = 0, failures = 0, verifiedReceipts = 0;
   let feeRaw = 0n, feeTransactions = 0;
   const loot = new Map();
+  const dailyLoot = new Map();
   const selectedEvents = selectedFleet ? events.filter(({ value }) => value === selectedFleet) : events;
   for (const { event, day } of selectedEvents) {
     if (!days.has(day)) days.set(day, { attempts: 0, feeRaw: 0n });
@@ -57,8 +58,17 @@ function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {}
         const receipt = receipts.get(event.id);
         if (!receipt) break;
         verifiedReceipts += 1;
+        const { cargoId, regionId = null } = receipt;
         const quantity = BigInt(receipt.quantity);
-        if (quantity > 0n) loot.set(receipt.cargoId, (loot.get(receipt.cargoId) ?? 0n) + quantity);
+        if (quantity <= 0n) break;
+        loot.set(cargoId, (loot.get(cargoId) ?? 0n) + quantity);
+        const key = JSON.stringify([day, event.fleetAddress, event.lifetimeId, regionId, cargoId]);
+        const dailyItem = dailyLoot.get(key);
+        if (dailyItem) dailyItem.quantity += quantity;
+        else dailyLoot.set(key, {
+          isoDate: new Date(day).toISOString().slice(0, 10), cargoId, quantity,
+          fleetAddress: event.fleetAddress, lifetimeId: event.lifetimeId, fleetName: event.label, regionId,
+        });
         break;
       }
       case 'failure':
@@ -96,6 +106,7 @@ function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {}
     hitRate: hits + misses ? hits / (hits + misses) : null,
     feeRaw: feeRaw.toString(), feeTransactions,
     breakdowns: buildScanBreakdowns({ events: selectedEvents, xpAwards: selectedAwards, days: dailyRows, receipts, resources, patternNames }),
+    dailyLoot: [...dailyLoot.values()].map(row => ({ ...row, quantity: String(row.quantity) })),
     loot: [...loot].map(([cargoId, quantity]) => ({
       cargoId, label: resources[cargoId] || `Cargo #${cargoId}`, quantity: quantity.toString(),
     })).sort((a, b) => a.label.localeCompare(b.label)),

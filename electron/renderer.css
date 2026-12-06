@@ -1411,13 +1411,18 @@ select:focus {
   white-space: nowrap;
 }
 
-.c4-scan-loot-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 0;
-  border-top: 1px solid rgba(77, 89, 98, 0.45);
+.c4-scan-loot-table th button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
 }
+
+.c4-scan-loot-table th[aria-sort="ascending"] button::after { content: " ▲"; }
+.c4-scan-loot-table th[aria-sort="descending"] button::after { content: " ▼"; }
+.c4-scan-loot-table td:last-child { font-variant-numeric: tabular-nums; }
 
 #c4-scan-loot-chart { grid-column: span 2; }
 #c4-scan-loot-chart .resource-card-header { flex-wrap: wrap; }

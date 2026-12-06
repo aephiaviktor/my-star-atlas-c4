@@ -29,6 +29,7 @@ function decodeObservation(account, profile) {
     xpRequestedNano: String(value.rewardXp), xpAwarded: String(value.xpAwarded),
     ...(value.status === RECOVERED ? {
       cargoId: value.cargoId, quantity: String(value.acceptedQuantity), rarity: sage.ScanRarity[value.rarity] ?? null,
+      ...(value.regionId > 0 ? { regionId: value.regionId } : {}),
     } : {}),
   };
 }
@@ -54,8 +55,8 @@ export function attachScanXp(awards, observations) {
 }
 
 function lootOf(observation) {
-  const { cargoId, quantity, rarity, patternId } = observation;
-  return { cargoId, quantity, ...(rarity != null ? { rarity, patternId } : {}) };
+  const { cargoId, quantity, rarity, patternId, regionId } = observation;
+  return { cargoId, quantity, ...(rarity != null ? { rarity, patternId } : {}), ...(regionId == null ? {} : { regionId }) };
 }
 
 export function createScanReceiptReader(store, rpc) {
@@ -78,7 +79,8 @@ export function createScanReceiptReader(store, rpc) {
     for (const award of awards) {
       if (award.receipt && award.slot >= (latest.get(award.receipt.signal)?.slot ?? 0)) latest.set(award.receipt.signal, award);
     }
-    const newlyMatched = new Map([...matched].filter(([id]) => !saved.has(id)));
+    const newlyMatched = new Map([...matched].filter(([id, receipt]) =>
+      !saved.has(id) || (saved.get(id).regionId == null && receipt.regionId != null)));
     if (newlyMatched.size) store.saveScanReceipts(profile, newlyMatched);
     for (const [id, receipt] of matched) saved.set(id, receipt);
     if (!checkedByProfile.has(profile)) checkedByProfile.set(profile, new Map());

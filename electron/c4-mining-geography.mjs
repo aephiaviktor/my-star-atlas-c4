@@ -2,6 +2,7 @@ import { createSageContext, ZINK_PTR_GAME_ADDRESS } from '@aephia/atlas-kit/clie
 import { listCargoDefinitions } from '@aephia/atlas-kit/cargo';
 import { getClaimStakesByProfile, listClaimStakeBuildingDefinitions, listClaimStakeDefinitions } from '@aephia/atlas-kit/claim-stakes';
 import { getRecipe } from '@aephia/atlas-kit/crafting';
+import { getTerritoryRegions } from '@aephia/atlas-kit/factions';
 import { getCareerXpBudgetForProfile } from '@aephia/atlas-kit/identity';
 import { getStarSystem, getCelestialBody } from '@aephia/atlas-kit/world';
 import { getScanPatterns } from '@aephia/atlas-kit/scanning';
@@ -45,7 +46,7 @@ export function createMiningReferenceData() {
   const bodies = new Map();
   const recipes = new Map();
   const careerBudgets = new Map();
-  let cargo, scanPatterns;
+  let cargo, scanPatterns, regionLabels;
 
   function memo(map, key, load) {
     if (!map.has(key)) {
@@ -69,15 +70,31 @@ export function createMiningReferenceData() {
   const readSystem = id => memo(systems, id, () => getStarSystem(context, id, OPTIONS));
   const readBody = id => memo(bodies, id, () => getCelestialBody(context, id, OPTIONS));
 
+  function loadRegionLabels() {
+    regionLabels ??= getTerritoryRegions(context, OPTIONS).then(({ regions }) =>
+      new Map(regions.map(({ id, name }) => [String(id), name ? `${id} - ${name}` : `Region ${id}`]))).catch(() => {
+      regionLabels = undefined;
+      return new Map();
+    });
+    return regionLabels;
+  }
+
+  function regionLabel(labels, id) {
+    return id === UNKNOWN_REGION ? 'Unresolved region' : labels.get(id) ?? `Region ${id}`;
+  }
+
   async function loadSystemGeography(entries) {
     const ids = [...new Set(entries.map(row => row.system).filter(Boolean))];
-    const resolved = await Promise.all(ids.map(readSystem));
+    const [resolved, labels] = await Promise.all([
+      Promise.all(ids.map(readSystem)),
+      ids.length ? loadRegionLabels() : new Map(),
+    ]);
     const systems = ids.map((id, index) => ({
       id, label: resolved[index]?.name ?? id,
       region: String(resolved[index]?.regionId ?? UNKNOWN_REGION),
     }));
     const regions = [...new Set(systems.map(row => row.region))]
-      .map(id => ({ id, label: id === UNKNOWN_REGION ? 'Unresolved region' : 'Region ' + id }));
+      .map(id => ({ id, label: regionLabel(labels, id) }));
     return { regions, systems };
   }
 
@@ -103,9 +120,10 @@ export function createMiningReferenceData() {
       const stakes = await getClaimStakesByProfile(context, address(profile), OPTIONS);
       const checkedAt = new Date().toISOString();
       if (!stakes.length) return { ok: true, checkedAt, stakes: [] };
-      const [stakeDefinitions, buildingDefinitions] = await Promise.all([
+      const [stakeDefinitions, buildingDefinitions, labels] = await Promise.all([
         listClaimStakeDefinitions(context),
         listClaimStakeBuildingDefinitions(context).catch(() => null),
+        loadRegionLabels(),
       ]);
       const definitions = new Map(stakeDefinitions.map(row => [row.id, row]));
       const buildingById = new Map(buildingDefinitions?.map(row => [row.id, row]) ?? []);
@@ -114,6 +132,7 @@ export function createMiningReferenceData() {
         const body = await readBody(stake.body.address);
         const systemId = body?.system.address ?? null;
         const system = systemId ? await readSystem(systemId) : null;
+        const region = system?.regionId == null ? null : String(system.regionId);
         // A v0 instance's crew field is a nominal value rather than committed crew.
         const status = stake.state.kind === 'active' && stake.constructionRemainingSeconds > 0n
           ? 'Under construction' : stake.state.kind === 'active' ? 'Active'
@@ -128,7 +147,7 @@ export function createMiningReferenceData() {
         return {
           key: stake.address,
           name: definition?.name ?? 'Claim Stake',
-          region: system?.regionId == null ? null : String(system.regionId),
+          region, regionLabel: region === null ? null : regionLabel(labels, region),
           systemId, system: system?.name ?? null,
           planetId: stake.body.address, planet: body?.name ?? null,
           tier: definition ? TIERS.indexOf(definition.tier) + 1 || null : null,

@@ -277,7 +277,7 @@ test('scan history discovers scanner accounts and backfills without advancing th
   assert.equal(store.fleets(profile).find(row => row.address === fleet).cursor, 'unreachable-cursor');
 });
 
-test('WebSocket saves rarity and both XP amounts for matching finalized scan receipts', async t => {
+test('WebSocket saves the region, rarity and both XP amounts for matching finalized scan receipts', async t => {
   const { attachScanXp, createScanReceiptReader, createScanReceiptWatcher, scanReceiptWitness } = await import('../electron/c4-scanning-receipts.mjs');
   const { ZINK_PTR_GAME_ADDRESS } = await import('@aephia/atlas-kit/client');
   const store = new PtrStore(':memory:');
@@ -302,7 +302,7 @@ test('WebSocket saves rarity and both XP amounts for matching finalized scan rec
     data: [Buffer.from(sage.getScanSignalEncoder().encode({
       ...empty, gameId: ZINK_PTR_GAME_ADDRESS, ownerProfile: profile, fleet, status, sequence,
       commitSlot: BigInt(PTR_START_SLOT + 12), cargoId: 7, acceptedQuantity: 42n,
-      rewardXp, xpAwarded, rarity: sage.ScanRarity.Legendary, scanPatternId: 1,
+      rewardXp, xpAwarded, rarity: sage.ScanRarity.Legendary, scanPatternId: 1, regionId: 1,
     })).toString('base64'), 'base64'],
   });
   const publish = (subscription, account) => event({
@@ -318,13 +318,15 @@ test('WebSocket saves rarity and both XP amounts for matching finalized scan rec
   assert.equal(watcher.revision(profile), 2);
   assert.equal(store.scanReceiptObservations(profile).size, 2);
   const recovery = { id: 'real', kind: 'recovery', slot: PTR_START_SLOT + 17, fleetAddress: fleet, receipt, receiptCleared: true };
+  store.saveScanReceipts(profile, new Map([[recovery.id, { cargoId: 7, quantity: '42' }]]));
   const wrong = { ...recovery, id: 'wrong', receipt: { ...receipt, attemptSlot: PTR_START_SLOT + 13 } };
   const tooLate = { ...recovery, id: 'later', slot: recovery.slot + 1 };
   let rereads = 0;
   const read = createScanReceiptReader(store, { async call() { rereads += 1; } });
   assert.deepEqual([...await read(profile, [recovery, wrong, tooLate])], [['real', {
-    cargoId: 7, quantity: '42', rarity: 'Legendary', patternId: 1,
+    cargoId: 7, quantity: '42', rarity: 'Legendary', patternId: 1, regionId: 1,
   }]]);
+  assert.deepEqual(store.scanReceipts(profile).get(recovery.id), { cargoId: 7, quantity: '42', regionId: 1 });
   const awards = attachScanXp([
     { ...recovery, status: 'recovered' },
     { ...tooLate, status: 'recovered' },

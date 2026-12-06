@@ -121,7 +121,7 @@ if (!app.requestSingleInstanceLock()) {
       if (!profile) return { ok: false, error: 'Configure a C4 player profile' };
       const snapshot = await readClaimStakes(faction, profile, options.force === true);
       const needsColumns = snapshot.ok && snapshot.stakes.some(stake =>
-        stake.cargoUsed === undefined || stake.fuelCapacity === undefined);
+        stake.cargoUsed === undefined || stake.fuelCapacity === undefined || stake.regionLabel === undefined);
       if (needsColumns && options.refreshColumns === true && !options.force) {
         return readClaimStakes(faction, profile, true);
       }

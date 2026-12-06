@@ -82,7 +82,7 @@
       cell.title = stake.buildings.map(({ name, quantity }) => `${formatWholeNumber(quantity)} x ${name}`).join('\n');
       return cell;
     }],
-    ['region', 'Region', stake => createTextCell([stake.region, stake.system].filter(Boolean).join(' - ') || '—')],
+    ['region', 'Region', stake => createTextCell(stake.regionLabel ?? (stake.region ? `Region ${stake.region}` : '—'))],
     ['planet', 'Planet', stake => {
       const cell = createTextCell(stake.planet ?? '—');
       cell.title = stake.system ?? stake.planetId;

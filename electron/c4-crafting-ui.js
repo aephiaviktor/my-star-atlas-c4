@@ -3,6 +3,7 @@ window.enableC4CraftingUI = () => {
   const controls = panel.querySelector('#c4-crafting-controls');
   const region = controls.querySelector('#c4-crafting-region');
   const system = controls.querySelector('#c4-crafting-system');
+  const recipe = controls.querySelector('#c4-crafting-recipe');
   const source = controls.querySelector('#c4-crafting-source');
   const period = controls.querySelector('#c4-crafting-period');
   const chartButtons = controls.querySelectorAll('[data-c4-crafting-chart]');
@@ -32,19 +33,24 @@ window.enableC4CraftingUI = () => {
 
     const selectedSystem = system.value;
     const selectedSource = source.value;
-    const filtered = row => {
+    const matchesLocationAndSource = row =>
+      (!selectedRegion || bySystem.get(row.system)?.region === selectedRegion) &&
+      (!selectedSystem || row.system === selectedSystem) &&
+      (!selectedSource || row.source === selectedSource);
+
+    const locatedOutput = (result?.baselines ?? []).filter(matchesLocationAndSource);
+    const recipes = new Map(locatedOutput.map(row => [row.recipe, row.recipeName]));
+    setOptions(recipe, [...recipes].map(([id, label]) => ({ id, label })), 'All recipes');
+    const selectedRecipe = recipe.value;
+    const matchesRecipeAndPeriod = row => {
       const time = Date.parse(row.time);
-      return time >= start && time <= end &&
-        (!selectedRegion || bySystem.get(row.system)?.region === selectedRegion) &&
-        (!selectedSystem || row.system === selectedSystem) &&
-        (!selectedSource || row.source === selectedSource);
+      return time >= start && time <= end && (!selectedRecipe || row.recipe === selectedRecipe);
     };
-    const sourceOutputs = (result?.baselines ?? []).filter(filtered);
-    const recipes = new Map(sourceOutputs.map(row => [row.recipe, row.recipeName]));
+    const sourceOutputs = locatedOutput.filter(matchesRecipeAndPeriod);
     const processing = selectedSource === 'processing';
     const gaps = new Map();
     for (const row of result?.baselineUnavailable ?? []) {
-      if (!filtered(row)) continue;
+      if (!matchesLocationAndSource(row) || !matchesRecipeAndPeriod(row)) continue;
       const missingDays = gaps.get(row.recipe) ?? new Set();
       missingDays.add(utcDay(Date.parse(row.time)));
       gaps.set(row.recipe, missingDays);
@@ -152,6 +158,7 @@ window.enableC4CraftingUI = () => {
       result = null;
       region.value = '';
       system.value = '';
+      recipe.value = '';
       source.value = '';
     }
     error = null;
@@ -195,6 +202,7 @@ window.enableC4CraftingUI = () => {
     render();
   });
   system.addEventListener('change', render);
+  recipe.addEventListener('change', render);
   source.addEventListener('change', render);
   period.addEventListener('change', render);
   for (const button of chartButtons) {

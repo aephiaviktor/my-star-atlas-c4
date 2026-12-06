@@ -23,6 +23,7 @@ class PtrStore {
       );
       CREATE TABLE IF NOT EXISTS scan_receipt (
         profile TEXT NOT NULL, recovery_id TEXT NOT NULL, cargo_id INTEGER NOT NULL, quantity TEXT NOT NULL,
+        region_id INTEGER,
         PRIMARY KEY (profile, recovery_id)
       );
       CREATE TABLE IF NOT EXISTS scan_history (
@@ -60,6 +61,10 @@ class PtrStore {
     const fleetColumns = this.db.prepare('PRAGMA table_info(fleet)').all();
     if (!fleetColumns.some(column => column.name === 'label')) {
       this.db.exec('ALTER TABLE fleet ADD COLUMN label TEXT');
+    }
+    const receiptColumns = this.db.prepare('PRAGMA table_info(scan_receipt)').all();
+    if (!receiptColumns.some(column => column.name === 'region_id')) {
+      this.db.exec('ALTER TABLE scan_receipt ADD COLUMN region_id INTEGER');
     }
   }
 
@@ -154,14 +159,20 @@ class PtrStore {
   }
 
   scanReceipts(profile) {
-    const rows = this.db.prepare('SELECT recovery_id, cargo_id, quantity FROM scan_receipt WHERE profile = ?').all(profile);
-    return new Map(rows.map(row => [row.recovery_id, { cargoId: row.cargo_id, quantity: row.quantity }]));
+    const rows = this.db.prepare('SELECT recovery_id, cargo_id, quantity, region_id FROM scan_receipt WHERE profile = ?').all(profile);
+    return new Map(rows.map(({ recovery_id, cargo_id, quantity, region_id }) => [
+      recovery_id, { cargoId: cargo_id, quantity, ...(region_id == null ? {} : { regionId: region_id }) },
+    ]));
   }
 
   saveScanReceipts(profile, receipts) {
-    const insert = this.db.prepare('INSERT OR IGNORE INTO scan_receipt VALUES (?, ?, ?, ?)');
+    const insert = this.db.prepare(`
+      INSERT INTO scan_receipt (profile, recovery_id, cargo_id, quantity, region_id) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT (profile, recovery_id) DO UPDATE SET region_id = excluded.region_id
+      WHERE scan_receipt.region_id IS NULL AND excluded.region_id IS NOT NULL
+    `);
     this.write(() => {
-      for (const [id, { cargoId, quantity }] of receipts) insert.run(profile, id, cargoId, quantity);
+      for (const [id, { cargoId, quantity, regionId }] of receipts) insert.run(profile, id, cargoId, quantity, regionId ?? null);
     });
   }
 

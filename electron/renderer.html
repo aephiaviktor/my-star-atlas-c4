@@ -225,10 +225,18 @@
                 </section>
                 <section id="c4-scan-loot" class="resource-card" hidden>
                   <div class="resource-card-header">
-                    <h3 class="resource-card-title">Recovered Loot</h3>
+                    <h3 class="resource-card-title" id="c4-scan-loot-title">Recovered Loot</h3>
                     <span id="c4-scan-loot-coverage" class="resource-card-total"></span>
                   </div>
-                  <div id="c4-scan-loot-items"></div>
+                  <table class="c4-scan-table c4-scan-loot-table" aria-labelledby="c4-scan-loot-title">
+                    <thead>
+                      <tr>
+                        <th scope="col" aria-sort="ascending"><button type="button" data-c4-loot-sort="name">Name</button></th>
+                        <th scope="col"><button type="button" data-c4-loot-sort="amount">Amount</button></th>
+                      </tr>
+                    </thead>
+                    <tbody id="c4-scan-loot-items"></tbody>
+                  </table>
                   <small id="c4-scan-loot-capture" class="activity-filter-note"></small>
                 </section>
               </div>
@@ -303,6 +311,9 @@
                 </select>
                 <select id="c4-crafting-system" aria-label="System">
                   <option value="">All systems</option>
+                </select>
+                <select id="c4-crafting-recipe" class="mining-source-filter" aria-label="Recipe">
+                  <option value="">All recipes</option>
                 </select>
                 <select id="c4-crafting-source" class="mining-source-filter" aria-label="Source">
                   <option value="">All sources</option>

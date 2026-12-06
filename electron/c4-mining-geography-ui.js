@@ -5,7 +5,7 @@
   const planets = new Map(geography.planets.map(row => [row.id, row]));
   for (const stake of stakes) {
    const region = stake.region ?? 'unresolved';
-   if (!regions.has(region)) regions.set(region, { id: region, label: stake.region == null ? 'Unresolved region' : 'Region ' + stake.region });
+   if (!regions.has(region)) regions.set(region, { id: region, label: stake.regionLabel ?? (stake.region == null ? 'Unresolved region' : 'Region ' + stake.region) });
    if (!systems.has(stake.systemId)) systems.set(stake.systemId, { id: stake.systemId, region, label: stake.system ?? 'Unresolved system' });
    if (!planets.has(stake.planetId)) planets.set(stake.planetId, { id: stake.planetId, system: stake.systemId, label: stake.planet ?? stake.planetId });
   }

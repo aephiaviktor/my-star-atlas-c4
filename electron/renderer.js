@@ -241,6 +241,8 @@ const scanningFleetFilter = document.querySelector('#scanning-fleet-filter');
 const scanningFleetNote = document.querySelector('#scanning-fleet-note');
 const scanningPeriod = document.querySelector('#scanning-period');
 const scanPatternFilter = document.querySelector('#c4-scan-pattern-filter');
+const scanLootSortButtons = document.querySelectorAll('[data-c4-loot-sort]');
+let scanLootSort = { column: 'name', ascending: true };
 const miningTotalValue = document.querySelector('#mining-total-value');
 const miningTotalNote = document.querySelector('#mining-total-note');
 const miningAvgValue = document.querySelector('#mining-avg-value');
@@ -2497,8 +2499,51 @@ function renderScanBreakdowns(result) {
   }
 }
 
+function renderScanLootRows({ loot, recoveries, verifiedReceipts }) {
+  for (const button of scanLootSortButtons) {
+    const header = button.closest('th');
+    if (button.dataset.c4LootSort === scanLootSort.column) {
+      header.setAttribute('aria-sort', scanLootSort.ascending ? 'ascending' : 'descending');
+    } else {
+      header.removeAttribute('aria-sort');
+    }
+  }
+
+  const items = document.querySelector('#c4-scan-loot-items');
+  if (!loot.length) {
+    const row = document.createElement('tr');
+    const empty = document.createElement('td');
+    empty.colSpan = 2;
+    empty.className = 'chart-empty';
+    empty.textContent = recoveries > verifiedReceipts ? 'No receipts were captured before these recoveries were cleared.'
+      : recoveries ? 'Verified receipts contain no received loot.' : 'No recoveries in the selected period.';
+    row.append(empty);
+    items.replaceChildren(row);
+    return;
+  }
+
+  const rows = loot.map(item => ({ label: item.label, quantity: BigInt(item.quantity) }));
+  const direction = scanLootSort.ascending ? 1 : -1;
+  rows.sort((a, b) => {
+    const nameOrder = a.label.localeCompare(b.label);
+    if (scanLootSort.column === 'name') return direction * nameOrder;
+    if (a.quantity === b.quantity) return nameOrder;
+    return a.quantity < b.quantity ? -direction : direction;
+  });
+
+  items.replaceChildren(...rows.map(({ label, quantity }) => {
+    const row = document.createElement('tr');
+    const name = document.createElement('td');
+    name.textContent = label;
+    const amount = document.createElement('td');
+    amount.textContent = quantity.toLocaleString();
+    row.append(name, amount);
+    return row;
+  }));
+}
+
 function renderC4ScanActivity(result) {
-  const { checkedAt, days, recoveries, total, warning, hits, misses, completed, hitRate, failures, verifiedReceipts, loot, periodLabel } = result;
+  const { checkedAt, days, recoveries, total, warning, hits, misses, completed, hitRate, failures, verifiedReceipts, periodLabel } = result;
   if (!checkedAt) {
     renderSduEmpty(warning || 'Select Refresh data to import C4 transactions.');
     return;
@@ -2524,26 +2569,7 @@ function renderC4ScanActivity(result) {
   setText(document.querySelector('#c4-scan-loot-coverage'), `${verifiedReceipts} of ${recoveries} recovery receipts verified`);
   setText(document.querySelector('#c4-scan-loot-capture'), result.lootCapture === 'watching'
     ? 'Capturing finalized recovery receipts while the app is open.' : 'Connecting to the live recovery receipt stream…');
-  const items = document.querySelector('#c4-scan-loot-items');
-  items.replaceChildren();
-  if (loot.length) {
-    for (const { label, quantity } of loot) {
-      const row = document.createElement('div');
-      row.className = 'c4-scan-loot-row';
-      const asset = document.createElement('span');
-      asset.textContent = label;
-      const amount = document.createElement('strong');
-      amount.textContent = BigInt(quantity).toLocaleString();
-      row.append(asset, amount);
-      items.appendChild(row);
-    }
-  } else {
-    const empty = document.createElement('div');
-    empty.className = 'chart-empty';
-    empty.textContent = recoveries > verifiedReceipts ? 'No receipts were captured before these recoveries were cleared.'
-      : recoveries ? 'Verified receipts contain no received loot.' : 'No recoveries in the selected period.';
-    items.appendChild(empty);
-  }
+  renderScanLootRows(result);
   if (!total) {
     const empty = document.createElement('div');
     empty.className = 'chart-empty';
@@ -11001,6 +11027,16 @@ scanningFleetFilter.addEventListener('change', () => {
 scanPatternFilter.addEventListener('change', () => {
   if (latestSduResult?.scanActivity) renderScanBreakdowns(latestSduResult);
 });
+
+for (const button of scanLootSortButtons) {
+  button.addEventListener('click', () => {
+    if (!latestSduResult?.scanActivity) return;
+    const column = button.dataset.c4LootSort;
+    const ascending = scanLootSort.column === column ? !scanLootSort.ascending : column === 'name';
+    scanLootSort = { column, ascending };
+    renderScanLootRows(latestSduResult);
+  });
+}
 
 miningStarbaseFilter.addEventListener('change', () => {
   selectedMiningStarbase = miningStarbaseFilter.value;
