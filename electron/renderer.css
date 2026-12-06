@@ -1127,7 +1127,8 @@ select:focus {
   font-size: 12px;
 }
 
-[data-c4-crafting-filter][hidden] {
+#c4-crafting-controls[hidden],
+.c4-crafting-layout .activity-filter-bar > .activity-filter {
   display: none;
 }
 
@@ -1136,9 +1137,23 @@ select:focus {
   gap: 8px 12px;
 }
 
-.c4-crafting-layout .activity-filter {
-  grid-template-columns: auto minmax(0, 1fr);
-  flex: 1 1 190px;
+#c4-crafting-controls {
+  display: flex;
+  align-items: center;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+#c4-crafting-controls > select:not(.mining-source-filter) {
+  width: auto;
+  min-width: 130px;
+  max-width: 210px;
+  flex: 0 1 170px;
+}
+
+#c4-crafting-controls .earnings-chart-mode-switch {
+  margin-left: auto;
 }
 
 .c4-crafting-layout .activity-filter-note {

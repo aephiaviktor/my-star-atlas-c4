@@ -297,31 +297,25 @@
                   <option value="">All recipes</option>
                 </select>
               </label>
-              <label class="activity-filter" data-c4-crafting-filter hidden>
-                <span>Period</span>
-                <select id="c4-crafting-period">
-                  <option value="launch">Since PTR 3.2 launch</option>
-                  <option value="7">Last 7 days</option>
-                  <option value="14">Last 14 days</option>
-                  <option value="30">Last 30 days</option>
+              <div id="c4-crafting-controls" hidden>
+                <select id="c4-crafting-region" aria-label="Region">
+                  <option value="">All regions</option>
                 </select>
-              </label>
-              <label class="activity-filter" data-c4-crafting-filter hidden>
-                <span>Source</span>
-                <select id="c4-crafting-source">
+                <select id="c4-crafting-system" aria-label="System">
+                  <option value="">All systems</option>
+                </select>
+                <select id="c4-crafting-source" class="mining-source-filter" aria-label="Source">
                   <option value="">All sources</option>
                   <option value="starbase">Starbase Crafting</option>
                   <option value="hab">Crafting Habs</option>
                   <option value="processing">Claim Stake Processing</option>
                 </select>
-              </label>
-              <label class="activity-filter" data-c4-crafting-filter hidden>
-                <span>Quantity</span>
-                <select id="c4-crafting-quantity">
-                  <option value="base">Base recipe output</option>
-                  <option value="recorded">Recorded output</option>
-                </select>
-              </label>
+                <select id="c4-crafting-period" class="mining-source-filter" aria-label="History period" title="History period (UTC)"></select>
+                <div class="earnings-chart-mode-switch" role="group" aria-label="Chart type">
+                  <button type="button" class="earnings-chart-mode-btn active" data-c4-crafting-chart="pie" aria-pressed="true">Pie</button>
+                  <button type="button" class="earnings-chart-mode-btn" data-c4-crafting-chart="bar" aria-pressed="false">Bar</button>
+                </div>
+              </div>
               <span id="crafting-filter-note" class="activity-filter-note" role="status">Last 30 days</span>
             </div>
 

@@ -146,8 +146,8 @@ if (!app.requestSingleInstanceLock()) {
       const knownBaselines = new Set(baselines.map(row => row.id));
       const baselineUnavailable = collections.filter(row => row.closed !== false && !knownBaselines.has(row.id))
         .map(({ time, source, system, recipe }) => ({ time, source, system, recipe }));
-      const systemNames = await references.loadCraftingSystemNames([...output.outputs, ...baselines]);
-      return { ...history, ...output, baselines, baselineUnavailable, baselinePending, baselineWarning, systemNames };
+      const geography = await references.loadSystemGeography(collections);
+      return { ...history, ...output, baselines, baselineUnavailable, baselinePending, baselineWarning, geography };
     });
     handle('fleet:list', async (options = {}) => {
       const { faction, profile } = profileFor(await settings.get(), options.faction);

@@ -69,6 +69,18 @@ export function createMiningReferenceData() {
   const readSystem = id => memo(systems, id, () => getStarSystem(context, id, OPTIONS));
   const readBody = id => memo(bodies, id, () => getCelestialBody(context, id, OPTIONS));
 
+  async function loadSystemGeography(entries) {
+    const ids = [...new Set(entries.map(row => row.system).filter(Boolean))];
+    const resolved = await Promise.all(ids.map(readSystem));
+    const systems = ids.map((id, index) => ({
+      id, label: resolved[index]?.name ?? id,
+      region: String(resolved[index]?.regionId ?? UNKNOWN_REGION),
+    }));
+    const regions = [...new Set(systems.map(row => row.region))]
+      .map(id => ({ id, label: id === UNKNOWN_REGION ? 'Unresolved region' : 'Region ' + id }));
+    return { regions, systems };
+  }
+
   return {
     loadResources,
     async loadCraftingBudget(profile) {
@@ -86,12 +98,7 @@ export function createMiningReferenceData() {
       }
       return definitions;
     },
-    async loadCraftingSystemNames(outputs) {
-      const systemIds = [...new Set(outputs.map(row => row.system))];
-      return Object.fromEntries(await Promise.all(systemIds.map(async id => [
-        id, (await readSystem(id))?.name ?? id,
-      ])));
-    },
+    loadSystemGeography,
     async loadClaimStakes(profile) {
       const stakes = await getClaimStakesByProfile(context, address(profile), OPTIONS);
       const checkedAt = new Date().toISOString();
@@ -150,27 +157,18 @@ export function createMiningReferenceData() {
     },
     async load(entries) {
       if (!entries.length) return { resources: {}, geography: { regions: [], systems: [], planets: [] } };
-      const systemIds = [...new Set(entries.map(entry => entry.system))];
       const bodyIds = [...new Set(entries.map(entry => entry.planet))];
-      const [resources, resolvedSystems, resolvedBodies] = await Promise.all([
+      const [resources, geography, resolvedBodies] = await Promise.all([
         loadResources(),
-        Promise.all(systemIds.map(readSystem)),
+        loadSystemGeography(entries),
         Promise.all(bodyIds.map(readBody)),
       ]);
-      const systemRows = systemIds.map((id, i) => ({
-        id, label: resolvedSystems[i]?.name ?? id,
-        region: String(resolvedSystems[i]?.regionId ?? UNKNOWN_REGION),
-      }));
-      const regionIds = [...new Set(systemRows.map(row => row.region))];
       const names = new Map(bodyIds.map((id, i) => [id, resolvedBodies[i]?.name ?? id]));
       const byLocation = new Map(entries.map(({ planet, system }) =>
         [JSON.stringify([system, planet]), { id: planet, system, label: names.get(planet) }]));
       return {
         resources,
-        geography: {
-          regions: regionIds.map(id => ({ id, label: id === UNKNOWN_REGION ? 'Unresolved region' : 'Region ' + id })),
-          systems: systemRows, planets: [...byLocation.values()],
-        },
+        geography: { ...geography, planets: [...byLocation.values()] },
       };
     },
     dispose: () => context.dispose(),

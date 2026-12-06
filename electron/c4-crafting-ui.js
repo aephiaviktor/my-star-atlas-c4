@@ -1,18 +1,21 @@
 window.enableC4CraftingUI = () => {
   const panel = document.querySelector('[data-production-panel="crafting"]');
-  const source = document.getElementById('c4-crafting-source');
-  const period = document.getElementById('c4-crafting-period');
-  const quantity = document.getElementById('c4-crafting-quantity');
-  const totalLabel = document.getElementById('crafting-total-label');
+  const controls = panel.querySelector('#c4-crafting-controls');
+  const region = controls.querySelector('#c4-crafting-region');
+  const system = controls.querySelector('#c4-crafting-system');
+  const source = controls.querySelector('#c4-crafting-source');
+  const period = controls.querySelector('#c4-crafting-period');
+  const chartButtons = controls.querySelectorAll('[data-c4-crafting-chart]');
   const dayMs = 86_400_000;
   const utcDay = time => Math.floor(time / dayMs) * dayMs;
+  let chart = 'pie';
   let identity, result, error, timer, request;
 
   function setOptions(select, entries, allLabel) {
     const selected = select.value;
-    const sorted = [...entries].sort((a, b) => a[1].localeCompare(b[1]));
-    select.replaceChildren(new Option(allLabel, ''), ...sorted.map(([id, name]) => new Option(name, id)));
-    if (entries.has(selected)) select.value = selected;
+    const sorted = [...entries].sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
+    select.replaceChildren(new Option(allLabel, ''), ...sorted.map(({ id, label }) => new Option(label, id)));
+    if (entries.some(({ id }) => id === selected)) select.value = selected;
   }
 
   const average = (units, days) => days ? (units + BigInt(Math.floor(days / 2))) / BigInt(days) : 0n;
@@ -20,55 +23,52 @@ window.enableC4CraftingUI = () => {
 
   function render() {
     const { start, end, label } = C4MiningCharts.miningPeriod(new Date().toISOString(), period.value);
-    const systemName = id => result?.systemNames?.[id] ?? id;
-    const scoped = row => !source.value || row.source === source.value;
-    const inPeriod = row => {
+    const { regions = [], systems = [] } = result?.geography ?? {};
+    const bySystem = new Map(systems.map(entry => [entry.id, entry]));
+    setOptions(region, regions, 'All regions');
+    const selectedRegion = region.value;
+    const visibleSystems = selectedRegion ? systems.filter(entry => entry.region === selectedRegion) : systems;
+    setOptions(system, visibleSystems, 'All systems');
+
+    const selectedSystem = system.value;
+    const selectedSource = source.value;
+    const filtered = row => {
       const time = Date.parse(row.time);
-      return time >= start && time <= end;
+      return time >= start && time <= end &&
+        (!selectedRegion || bySystem.get(row.system)?.region === selectedRegion) &&
+        (!selectedSystem || row.system === selectedSystem) &&
+        (!selectedSource || row.source === selectedSource);
     };
-    const base = quantity.value === 'base';
-    const sourceOutputs = (base ? result?.baselines ?? [] : result?.outputs ?? []).filter(scoped);
-    totalLabel.textContent = base ? 'Base Recipe Output' : 'Crafted Output';
-    const locations = new Map(sourceOutputs.map(row => [row.system, systemName(row.system)]));
+    const sourceOutputs = (result?.baselines ?? []).filter(filtered);
     const recipes = new Map(sourceOutputs.map(row => [row.recipe, row.recipeName]));
-    setOptions(craftingStarbaseFilter, locations, 'All starbases');
-    setOptions(craftingRecipeFilter, recipes, 'All recipes');
-    const station = craftingStarbaseFilter.value;
-    const recipe = craftingRecipeFilter.value;
-    const filtered = row => inPeriod(row) && (!station || row.system === station) && (!recipe || row.recipe === recipe);
-    const processing = source.value === 'processing';
+    const processing = selectedSource === 'processing';
     const gaps = new Map();
-    for (const row of (base ? result?.baselineUnavailable : result?.unavailable) ?? []) {
-      if (!scoped(row) || !filtered(row)) continue;
+    for (const row of result?.baselineUnavailable ?? []) {
+      if (!filtered(row)) continue;
       const missingDays = gaps.get(row.recipe) ?? new Set();
       missingDays.add(utcDay(Date.parse(row.time)));
       gaps.set(row.recipe, missingDays);
     }
-    const notes = [label, 'UTC'];
+    const notes = ['UTC'];
     if (error || result?.warning) {
       notes.push(error && !result ? error : 'History import paused. Select Refresh data to retry.');
     } else if (result?.needsBackfill || (request && !result)) {
       notes.push('Importing crafting history…');
     }
-    if (base) {
-      notes.push('Submitted batch quantities × current recipe yield');
-      if (result?.baselineWarning) notes.push('Base output backfill paused. Select Refresh data to retry.');
-      else if (result?.baselinePending) notes.push('Backfilling base recipe output…');
-      else if (gaps.size && sourceOutputs.some(filtered)) notes.push('Base output is missing for some jobs.');
-    } else if (gaps.size && sourceOutputs.some(filtered)) {
-      notes.push('Totals cover jobs with captured output quantities.');
-    }
-    if (!source.value) notes.push('Claim Stake processing totals unavailable.');
+    notes.push('Submitted batch quantities × current recipe yield');
+    if (result?.baselineWarning) notes.push('Base output backfill paused. Select Refresh data to retry.');
+    else if (result?.baselinePending) notes.push('Backfilling base recipe output…');
+    else if (gaps.size && sourceOutputs.length) notes.push('Base output is missing for some jobs.');
+    if (!selectedSource) notes.push('Claim Stake processing totals unavailable.');
     craftingFilterNote.textContent = notes.join(' · ');
-    craftingFilterNote.title = error ?? result?.warning ?? (base ? result?.baselineWarning : null) ??
-      (base ? 'Efficiency modifiers are excluded. Values are grouped by the UTC day each job was finalized.'
-        : 'Output is reported on the UTC day the job was finalized.');
+    craftingFilterNote.title = error ?? result?.warning ?? result?.baselineWarning ??
+      'Efficiency modifiers are excluded. Values are grouped by the UTC day each job was finalized.';
 
     const output = new Map();
     const sites = new Map();
     const days = new Set();
     let total = 0n;
-    for (const row of sourceOutputs.filter(filtered)) {
+    for (const row of sourceOutputs) {
       const day = utcDay(Date.parse(row.time));
       const units = BigInt(row.quantity);
       days.add(day);
@@ -89,28 +89,29 @@ window.enableC4CraftingUI = () => {
     setText(craftingAvgValue, showTotals ? formatWholeNumber(average(total, days.size)) : '—');
     setText(craftingAvgNote, showTotals ? `Across ${days.size} active UTC ${days.size === 1 ? 'day' : 'days'}` : 'Output per active day');
     setText(craftingTotalValue, showTotals ? formatWholeNumber(total) : '—');
-    setText(craftingTotalNote, base ? 'Before efficiency modifiers' : 'Recorded output units by finalization date');
+    setText(craftingTotalNote, 'Before efficiency modifiers');
     setText(craftingTopValue, order.length ? recipes.get(order[0][0]) : '—');
     setText(craftingTopNote, 'Largest output share');
     setText(craftingCountValue, showTotals ? formatWholeNumber(output.size) : '—');
-    setText(craftingCountNote, base ? 'Recipes with base output' : 'Recipes with recorded output');
+    setText(craftingCountNote, 'Recipes with base output');
 
-    const detail = Boolean(station || recipe);
     craftingChartGrid.replaceChildren();
-    craftingChartGrid.classList.toggle('crafting-chart-grid-detail', detail);
+    craftingChartGrid.classList.toggle('crafting-chart-grid-detail', chart === 'bar');
+    for (const button of chartButtons) {
+      const active = button.dataset.c4CraftingChart === chart;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
     if (!showTotals) {
       const empty = document.createElement('div');
       empty.className = 'chart-empty';
       if (processing) empty.textContent = 'Historical Claim Stake processing output is unavailable.';
-      else if (base) empty.textContent = result?.baselinePending && !result.baselineWarning
+      else empty.textContent = result?.baselinePending && !result.baselineWarning
         ? 'Looking up the submitted batches for completed jobs…' : 'No base recipe output for this selection.';
-      else empty.textContent = gaps.size
-        ? 'C4 has no recorded output for these completed jobs. Select Base recipe output to view the historical backfill.'
-        : 'No recorded output units for this selection.';
       craftingChartGrid.append(empty);
       return;
     }
-    if (!detail) {
+    if (chart === 'pie') {
       const sorted = [...sites].map(([id, site]) => [id, site.total]).sort(byQuantity);
       for (const [id] of sorted) {
         const site = sites.get(id);
@@ -118,7 +119,7 @@ window.enableC4CraftingUI = () => {
           label: recipes.get(id), total: Number(quantity), dailyAverage: average(quantity, site.days.size),
         }));
         craftingChartGrid.append(createCraftingPieCard({
-          starbase: systemName(id), total: Number(site.total), dailyAverage: average(site.total, site.days.size), slices,
+          starbase: bySystem.get(id)?.label ?? id, total: Number(site.total), dailyAverage: average(site.total, site.days.size), slices,
         }));
       }
       return;
@@ -149,6 +150,9 @@ window.enableC4CraftingUI = () => {
     if (identity !== key) {
       identity = key;
       result = null;
+      region.value = '';
+      system.value = '';
+      source.value = '';
     }
     error = null;
     if (!context.playerProfile) {
@@ -186,12 +190,24 @@ window.enableC4CraftingUI = () => {
     }
   }
 
+  region.addEventListener('change', () => {
+    system.value = '';
+    render();
+  });
+  system.addEventListener('change', render);
   source.addEventListener('change', render);
   period.addEventListener('change', render);
-  quantity.addEventListener('change', render);
+  for (const button of chartButtons) {
+    button.addEventListener('click', () => {
+      chart = button.dataset.c4CraftingChart;
+      render();
+    });
+  }
+  period.append(...C4MiningCharts.periods.map(([id, label]) => new Option(label, id)));
+  period.value = 'launch';
   document.querySelector('[data-subtab="crafting"]').textContent = 'Crafting & Processing';
-  totalLabel.textContent = 'Base Recipe Output';
+  document.getElementById('crafting-total-label').textContent = 'Base Recipe Output';
   panel.classList.add('c4-crafting-layout');
-  for (const filter of panel.querySelectorAll('[data-c4-crafting-filter]')) filter.hidden = false;
-  window.C4CraftingUI = { refresh, render };
+  controls.hidden = false;
+  window.C4CraftingUI = { refresh };
 };

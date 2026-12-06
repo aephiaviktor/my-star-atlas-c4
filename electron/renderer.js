@@ -11014,14 +11014,12 @@ miningFleetFilter.addEventListener('change', () => {
 });
 
 craftingStarbaseFilter.addEventListener('change', () => {
-  if (window.C4CraftingUI) return window.C4CraftingUI.render();
   selectedCraftingStarbase = craftingStarbaseFilter.value;
   selectedCraftingRecipe = '';
   refreshDailyCrafting();
 });
 
 craftingRecipeFilter.addEventListener('change', () => {
-  if (window.C4CraftingUI) return window.C4CraftingUI.render();
   selectedCraftingRecipe = craftingRecipeFilter.value;
   refreshDailyCrafting();
 });
