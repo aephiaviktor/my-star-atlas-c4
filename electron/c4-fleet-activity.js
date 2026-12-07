@@ -209,4 +209,50 @@ function projectFleetActivity(transactions, { onRoleEvidence } = {}) {
   return { roles, changes, scans, awards: awards.filter(award => !award.skip) };
 }
 
-module.exports = { projectFleetActivity, currentFleetRole, SCAN_ACTIONS };
+function projectCargoFuel(transactions, fuelRecords) {
+  const fuelByTransaction = new Map(fuelRecords.map(record => [record.signature + ':' + record.fleet, record]));
+  const trips = new Map();
+  const rows = [];
+  for (const tx of transactions) {
+    if (tx.execution !== 'Success') continue;
+    for (const event of tx.events) {
+      const { fleetAddress, action, creationSignature } = event;
+      if (!fleetAddress) continue;
+      const trip = trips.get(fleetAddress);
+      if (action === 'CreateFleet' || action === 'DisbandFleet' || ROLE_BY_ACTION.has(action) ||
+          SCAN_ACTIONS.has(action) || CARGO_BREAKS.has(action) || trip?.creationSignature !== creationSignature) {
+        trips.delete(fleetAddress);
+      }
+      const key = tx.signature + ':' + fleetAddress;
+      const fuel = fuelByTransaction.get(key);
+      if (fuel) {
+        trips.get(fleetAddress)?.fuel.push(fuel);
+        fuelByTransaction.delete(key);
+      }
+      if (action !== 'TransferCargoToFleet') continue;
+      const hold = event.parameters?.cargoHold;
+      const system = event.accounts?.systemAndStarbasePlayerSystem;
+      if (!system || hold?.__option !== 'Some') continue;
+      let current = trips.get(fleetAddress);
+      if (current && hold.value.toUnload?.length) {
+        if (cargoDelivery(current.lots, event)) {
+          for (const record of current.fuel) rows.push({ ...record, fleet: event.label || fleetAddress, system });
+        }
+        trips.delete(fleetAddress);
+        current = null;
+        // A partial unload can leave freight of unknown origin on board.
+        // Wait for a later observed load before starting a new trip.
+        continue;
+      }
+      if (!hold.value.toLoad?.length) continue;
+      if (!current || current.system !== system) {
+        current = { system, creationSignature, lots: new Map(), fuel: [] };
+        trips.set(fleetAddress, current);
+      }
+      cargoDelivery(current.lots, event);
+    }
+  }
+  return rows;
+}
+
+module.exports = { projectFleetActivity, currentFleetRole, projectCargoFuel, SCAN_ACTIONS };

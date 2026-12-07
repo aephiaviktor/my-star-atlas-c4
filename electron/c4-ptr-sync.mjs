@@ -10,6 +10,7 @@ import { createCraftingHistory } from './c4-crafting-history.mjs';
 import { createCraftingBaseline } from './c4-crafting-baseline.mjs';
 import { createCraftingProcessWatcher } from './c4-crafting-output.mjs';
 import { createClaimStakeProcessing } from './c4-claim-stake-processing.mjs';
+import { createActivityConsumption } from './c4-activity-consumption.mjs';
 
 export const PTR_START_SLOT = 69_275_841;
 const COMMITMENT = 'finalized';
@@ -247,6 +248,7 @@ export function createPtrSync(store, { rpc = createPtrRpc(), loadClaimStakeBuild
   const claimStakeProcessing = createClaimStakeProcessing(store, {
     rpc, url: websocketUrl, decodeEvidence, loadCatalog: loadClaimStakeBuildingCatalog,
   });
+  const activityConsumption = createActivityConsumption(store, { rpc, url: websocketUrl, decodeEvidence, readHistory });
   const syncScanning = createScanningSync(store, {
     rpc, decodeEvidence, discoverFleets, commitment: COMMITMENT, startSlot: PTR_START_SLOT, batchSize: TRANSACTION_BATCH_SIZE,
   });
@@ -285,15 +287,16 @@ export function createPtrSync(store, { rpc = createPtrRpc(), loadClaimStakeBuild
     return rows.length;
   }
 
+  async function readHistory(owner) {
+    await resolveBlockOrder(rpc, store, owner);
+    return { ...projectFleetHistory(store, owner), checkedAt: store.checkedAt(owner) };
+  }
+
   return {
     read(profile, recentLimit = 100) {
       return snapshot(store, address(profile), recentLimit);
     },
-    async readHistory(profile) {
-      const owner = address(profile);
-      await resolveBlockOrder(rpc, store, owner);
-      return { ...projectFleetHistory(store, owner), checkedAt: store.checkedAt(owner) };
-    },
+    readHistory(profile) { return readHistory(address(profile)); },
     async readActivity(profile) {
       const owner = address(profile);
       if (!activityByProfile.has(owner)) {
@@ -342,19 +345,21 @@ export function createPtrSync(store, { rpc = createPtrRpc(), loadClaimStakeBuild
     captureCraftingProcesses(profile, options) {
       return craftingWatcher.capture(address(profile), options);
     },
-    async readClaimStakeOutputs(profile, loadCatalog, { force = false } = {}) {
+    async readClaimStakeResources(profile, loadCatalog, { force = false, kind = 'production' } = {}) {
       const owner = address(profile);
       if (force) await claimStakeProcessing.capture(owner, { force });
-      return claimStakeProcessing.read(owner, loadCatalog);
+      return claimStakeProcessing.read(owner, loadCatalog, kind);
     },
+    readActivityConsumption(profile) { return activityConsumption.read(address(profile)); },
     watchProductionAccounts(profile) {
       const owner = profile ? address(profile) : null;
       receiptWatcher.watch(owner);
       craftingWatcher.watch(owner);
       claimStakeProcessing.watch(owner);
+      activityConsumption.watch(owner);
     },
     scanReceiptStatus: receiptWatcher.status,
-    dispose() { receiptWatcher.dispose(); craftingWatcher.dispose(); claimStakeProcessing.dispose(); },
+    dispose() { receiptWatcher.dispose(); craftingWatcher.dispose(); claimStakeProcessing.dispose(); activityConsumption.dispose(); },
     recentFleetRoles(profile, fleets, archivedRoles, { refresh = false, force = false } = {}) {
       const owner = address(profile);
       return refresh || force

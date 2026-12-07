@@ -21,6 +21,8 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
   const availableSources = consumption ? C4Production.consumptionSources : C4Production.sources;
   const sourceNames = new Map(availableSources.map(({ id, label }) => [id, label]));
   const sourceColors = new Map(availableSources.map(({ id }, index) => [id, getPieColor(index, null)]));
+  const stakeSources = new Set(consumption ? ['processing', 'stake-operations'] : ['extraction', 'processing']);
+  const activitySources = new Set(['cargo', 'upgrading']);
   const dayMs = 86_400_000;
   let chart = 'bar';
   let identity, result, error, request, timer;
@@ -105,8 +107,23 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
     if (consumption && coverage) {
       if (!source || source === 'mining') notes.push('Mining uses allocated supply loads minus attributable returns');
       if (!source || source === 'scanning') notes.push('Scanning coverage includes network fees only');
-      if (source && source !== 'mining' && source !== 'scanning') notes.push(`${sourceNames.get(source)} consumption data unavailable`);
-      if (!source) notes.push('Cargo, crafting, upgrading and Claim Stake resource data unavailable');
+      if (!source || activitySources.has(source)) {
+        const activity = coverage.activities;
+        notes.push(`Partial ${source ? sourceNames.get(source) : 'Cargo and Upgrading'} history`);
+        if (activity?.warning) {
+          notes.push('Consumption verification paused');
+          details.push(activity.warning);
+        } else if (activity?.pending) notes.push('Verifying consumption…');
+        else if (activity?.status?.some(status => status !== 'watching')) notes.push('Waiting for finalized account updates');
+        if (source === 'cargo') {
+          notes.push('Verified Fuel burn on matched deliveries');
+          if (!activity?.fleetHistory) notes.push('Select Refresh data to import fleet history');
+        }
+        if (source === 'upgrading') notes.push('Verified materials installed at starbases');
+        details.push('Cargo uses observed Fuel tank decreases on trips with a matched freight delivery. Upgrading uses observed contributions and installation refunds. Earlier account balances can leave gaps.');
+      }
+      if (!source) notes.push('Crafting and Claim Stake extraction usage unavailable');
+      else if (['starbase', 'hab', 'extraction'].includes(source)) notes.push(`${sourceNames.get(source)} consumption data unavailable`);
     } else if (coverage && (!source || source === 'starbase' || source === 'hab')) {
       const crafting = coverage.crafting;
       notes.push('Crafting uses base recipe yields');
@@ -117,17 +134,20 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
       if (crafting.importing) notes.push('Importing crafting output…');
       else if (crafting.missing) notes.push('Some crafting output quantities are unavailable');
     }
-    if (coverage?.stakes && (!source || source === 'extraction' || source === 'processing')) {
+    if (coverage?.stakes && (!source || stakeSources.has(source))) {
       const stakes = coverage.stakes;
       const firstRecorded = rows.reduce((first, row) =>
-        (row.source === 'extraction' || row.source === 'processing') && (!first || row.date < first) ? row.date : first, null);
+        stakeSources.has(row.source) && (!first || row.date < first) ? row.date : first, null);
       notes.push(firstRecorded ? `Partial Claim Stake history · first recorded ${firstRecorded} UTC` : 'Partial Claim Stake history');
+      if (consumption) notes.push('Claim Stake usage measured from net decreases');
       if (stakes.warning) {
-        notes.push('Claim Stake output verification paused');
+        notes.push('Claim Stake verification paused');
         details.push(stakes.warning);
-      } else if (stakes.pending) notes.push('Verifying Claim Stake output…');
+      } else if (stakes.pending) notes.push('Verifying Claim Stake settlements…');
       else if (stakes.status && stakes.status !== 'watching' && source) notes.push('Waiting for finalized account updates');
-      details.push('Net output is measured from finalized balance changes. Earlier balances, unobserved periods and intervals with cargo transfers can leave gaps.');
+      details.push(consumption
+        ? 'Only verified decreases in resources with a negative net rate are counted. Fuel and other shared inputs appear under Claim Stake Operations. Earlier balances and cargo transfers can leave gaps.'
+        : 'Net output is measured from finalized balance changes. Earlier balances, unobserved periods and intervals with cargo transfers can leave gaps.');
     }
     filterNote.textContent = notes.join(' · ');
     filterNote.title = details.join('\n');
@@ -143,14 +163,17 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
     const { items: feeItems } = C4Production.summarizeProduction(feeRows);
     renderStatus(rows);
     const source = filters.source.value;
-    const stakeOnly = source === 'extraction' || source === 'processing';
+    const stakeOnly = stakeSources.has(source);
     const rounding = BigInt(Math.floor(activeDays / 2)) * (total < 0n ? -1n : 1n);
     const average = activeDays ? (total + rounding) / BigInt(activeDays) : 0n;
     setText(element('avg-label'), stakeOnly || consumption ? 'Avg. per Recorded Day' : 'Daily Average');
     setText(element('avg-value'), activeDays ? formatWholeNumber(average) : '—');
     setText(element('avg-note'), activeDays ? `Across ${activeDays} active UTC ${activeDays === 1 ? 'day' : 'days'}` : 'Units per active day');
     setText(element('total-value'), activeDays ? formatWholeNumber(total) : '—');
-    setText(element('total-label'), consumption ? 'Recorded Resource Consumption' : stakeOnly ? 'Recorded Net Output' : 'Production');
+    const totalLabel = consumption
+      ? stakeOnly ? 'Recorded Net Consumption' : 'Recorded Resource Consumption'
+      : stakeOnly ? 'Recorded Net Output' : 'Production';
+    setText(element('total-label'), totalLabel);
     setText(element('total-note'), label);
     setText(element('top-value'), items[0]?.name ?? '—');
     setText(element('top-note'), 'Highest recorded volume');
@@ -186,7 +209,7 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
         starbase: name, ariaLabel: `${name} by source`, total: quantity, unit: index >= items.length ? 'nZINK' : 'units',
         slices: [...sources].map(([id, total]) => ({ total, label: sourceNames.get(id), color: sourceColors.get(id) })),
       });
-      const partial = incomplete || sources.has('extraction') || sources.has('processing');
+      const partial = incomplete || [...sources.keys()].some(id => stakeSources.has(id) || activitySources.has(id));
       return createMiningDailyBarCard({
         resource: name, total: quantity, periodLabel: label, signed: consumption,
         days: dates.map(date => ({ label: date + ' UTC', value: days.get(date) ?? (partial ? null : 0n), incomplete: partial })),
@@ -225,7 +248,8 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
       if (!isCurrent()) return;
       if (!response || response.error) throw Error(response?.error ?? `Unable to load ${report} history.`);
       result = response;
-      continueImport = result.coverage?.scanning.importing || result.coverage?.crafting?.importing || result.coverage?.stakes?.pending;
+      continueImport = result.coverage?.scanning.importing || result.coverage?.crafting?.importing ||
+        result.coverage?.stakes?.pending || result.coverage?.activities?.pending;
     } catch (failure) {
       if (isCurrent()) error = failure.message;
     } finally {

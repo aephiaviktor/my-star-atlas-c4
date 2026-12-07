@@ -31,7 +31,7 @@ function observation(amounts, tick) {
     constructionProgressTimestamp: tick, rentBalance: 1n, neededCrew: 1,
     buildings: new Map([[10, 2], [20, 1], [40, 1], [50, 1], [60, 1]]), state: { __kind: 'Active' },
     productionCore: {
-      lastTickTimestamp: tick, resourceStorage: 5000n, netResourceProduction: new Map(),
+      lastTickTimestamp: tick, resourceStorage: 5000n, netResourceProduction: new Map([[10, -1], [11, -1], [2, 1]]),
       cargoPod: { seqId: 0, storageCost: amounts.reduce((sum, [, amount]) => sum + amount, 0n), amounts: new Map(amounts) },
     },
   });
@@ -40,8 +40,8 @@ function observation(amounts, tick) {
 
 test('one verified tick records net extraction and supported processing separately', async t => {
   const store = new PtrStore(':memory:');
-  const before = observation([[2, 121n], [1, 20n]], BigInt(blockTime - 300));
-  const settled = observation([[2, 844n], [1, 96n], [0, 55n], [326, 600n], [500, 5n]], BigInt(blockTime));
+  const before = observation([[2, 121n], [1, 20n], [10, 100n], [11, 40n]], BigInt(blockTime - 300));
+  const settled = observation([[2, 844n], [1, 96n], [0, 55n], [326, 600n], [500, 5n], [10, 30n]], BigInt(blockTime));
   const withdrawn = observation([], BigInt(blockTime + 10));
   const mixed = observation([[2, 400n], [1, 30n]], BigInt(blockTime + 30));
   const socket = new EventTarget();
@@ -91,7 +91,7 @@ test('one verified tick records net extraction and supported processing separate
       method: 'programNotification', params: { subscription: 88, result: { context: { slot }, value } },
     }) }));
   }
-  assert.equal(store.pendingClaimStakeIntervals(profile, 5).length, 2);
+  assert.equal(store.pendingClaimStakeIntervals(profile, 5).length, 3);
   assert.equal(store.claimStakeObservation(profile, stake).balances[2], '400');
   const loadCatalog = async () => ({ sequence: 35, definitions });
   assert.equal((await watcher.read(profile, loadCatalog)).warning, 'Archive unavailable');
@@ -108,7 +108,12 @@ test('one verified tick records net extraction and supported processing separate
     ['settlement:1:outer:0', body, system, 'processing', '0', 'Ammunition', '55'],
     ['settlement:1:outer:extraction:326', body, system, 'extraction', '326', undefined, '600'],
   ]));
-  assert.deepEqual(fetched, ['deposit', 'settlement-and-cargo', 'settlement']);
+  const consumption = await freshReader.read(profile, loadCatalog, 'consumption');
+  assert.deepEqual(consumption.rows.map(row => [row.id, row.source, row.cargoId, row.kind, row.quantity]), [
+    ['settlement:1:outer:consumption:10', 'processing', '10', 'consumption', '70'],
+    ['settlement:1:outer:consumption:11', 'processing', '11', 'consumption', '40'],
+  ]);
+  assert.deepEqual(fetched, ['withdrawal', 'deposit', 'settlement-and-cargo', 'settlement']);
   assert.equal(store.pendingClaimStakeIntervals(profile, 5).length, 0);
   assert.deepEqual((await freshReader.read(profile, loadCatalog)).rows, report.rows);
 });
@@ -174,6 +179,30 @@ test('a balance interval can cover several verified settlements on the same UTC 
   assert.deepEqual(rows.map(row => [row.id, row.recipeName, row.quantity]), [['tick-3:1:outer:1', 'Food', '1200']]);
   assert.deepEqual(await verify('2026-12-06T23:59:00Z'), []);
   assert.deepEqual(await verify('2026-12-07T00:02:00Z', 'ExitClaimStakesFleetTransfer'), []);
+});
+
+test('Fuel is recorded as stake operations only when the net rate and settlement evidence agree', async () => {
+  const before = { key: stake, slot: startSlot, tick: 100, body, systemSequence: '1', catalog: 35, built: true,
+    buildings: [[40, 6]], fullBalances: true, balances: { 2: '31', 10: '200', 20: '4' },
+    netRates: { 2: '-10', 10: '-300', 20: '40' } };
+  const after = { ...before, slot: startSlot + 1, tick: 120, balances: { 2: '29', 10: '200' } };
+  const interval = processingInterval(before, after);
+  assert.deepEqual(interval.decreases, [[2, '2']]);
+  assert.equal(processingInterval({ ...before, netRates: undefined }, after), null);
+  assert.equal(processingInterval(before, { ...after, netRates: { ...after.netRates, 2: '-20' } }), null);
+
+  const change = { signature: 'fuel-settlement', slot: after.slot, err: null };
+  const rpc = { async call() { return [change]; }, async transactions() { return [change]; } };
+  const verify = action => verifyProcessingInterval(rpc, async () => ({ decoded: {
+    execution: 'Success', time: '2026-12-07T04:30:00Z',
+    events: [{ program: sageProgram, action, instructionIndex: 1, innerIndex: null,
+      accounts: { claimStakeInstance: stake, celestialBody: body, systemAndStarbasePlayerSystem: system } }],
+  } }), interval, { sequence: 35, definitions });
+  const rows = await verify('ClaimStakesResourceProduction');
+  assert.deepEqual(rows.map(row => [row.source, row.cargoId, row.quantity, row.planet]), [
+    ['stake-operations', '2', '2', body],
+  ]);
+  assert.deepEqual(await verify('ExitClaimStakesFleetTransfer'), []);
 });
 
 test('attribution excludes competing sources and treats missing legacy balances as unknown', () => {

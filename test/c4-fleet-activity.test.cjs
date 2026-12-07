@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { projectFleetActivity, currentFleetRole } = require('../electron/c4-fleet-activity');
+const { projectFleetActivity, currentFleetRole, projectCargoFuel } = require('../electron/c4-fleet-activity');
 const { scanningReport } = require('../electron/c4-scanning-report');
 
 const time = '2026-12-03T17:00:00.000Z';
@@ -95,6 +95,22 @@ test('Cargo requires a matched cross-starbase load and delivery within an activi
   assert.deepEqual(result.changes.map(event => [event.role, event.signature]), [
     ['Mining', 'tx-0'], ['Scanning', 'tx-6'], ['Cargo', 'tx-10'],
   ]);
+});
+
+test('Cargo consumption includes only verified travel on a matching delivery within the same lifetime', () => {
+  const freight = [['2', '4000']];
+  const rows = transactions([
+    transfer('A', freight), activity('StartSubwarp'), transfer('B', [], freight),
+    transfer('B', freight), activity('WarpToCoordinate'), activity('StartMiningAsteroid'),
+    transfer('C', [], freight),
+    transfer('C', freight), activity('WarpToCoordinate'), activity('DisbandFleet'),
+    { ...transfer('A', [], freight), creationSignature: 'second' },
+    activity('WarpToCoordinate', { creationSignature: 'second' }),
+  ]);
+  const burns = [1, 4, 8, 11].map(index => ({
+    signature: rows[index].signature, fleet: 'fleet', time, cargoId: '2', quantity: String(index),
+  }));
+  assert.deepEqual(projectCargoFuel(rows, burns), [{ ...burns[0], fleet: 'SF-01', system: 'B' }]);
 });
 
 test('recreated fleets start unclassified and scanning filters distinguish their lifetimes', () => {

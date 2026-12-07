@@ -69,6 +69,23 @@ class PtrStore {
         profile TEXT NOT NULL, id TEXT NOT NULL, output TEXT NOT NULL,
         PRIMARY KEY (profile, id)
       );
+      CREATE TABLE IF NOT EXISTS claim_stake_consumption (
+        profile TEXT NOT NULL, id TEXT NOT NULL, output TEXT NOT NULL,
+        PRIMARY KEY (profile, id)
+      );
+      CREATE TABLE IF NOT EXISTS activity_consumption_observation (
+        profile TEXT NOT NULL, source TEXT NOT NULL, account TEXT NOT NULL, observation TEXT NOT NULL,
+        PRIMARY KEY (profile, source, account)
+      );
+      CREATE TABLE IF NOT EXISTS activity_consumption_pending (
+        profile TEXT NOT NULL, source TEXT NOT NULL, account TEXT NOT NULL, slot INTEGER NOT NULL, interval TEXT NOT NULL,
+        PRIMARY KEY (profile, source, account, slot)
+      );
+      CREATE TABLE IF NOT EXISTS activity_consumption_evidence (
+        profile TEXT NOT NULL, source TEXT NOT NULL, account TEXT NOT NULL, signature TEXT NOT NULL,
+        slot INTEGER NOT NULL, record TEXT NOT NULL,
+        PRIMARY KEY (profile, source, account, signature)
+      );
     `);
     const fleetColumns = this.db.prepare('PRAGMA table_info(fleet)').all();
     if (!fleetColumns.some(column => column.name === 'label')) {
@@ -267,17 +284,62 @@ class PtrStore {
   }
 
   resolveClaimStakeInterval(profile, observation, outputs) {
-    const insert = this.db.prepare('INSERT OR IGNORE INTO claim_stake_processing_output VALUES (?, ?, ?)');
+    const insertOutput = this.db.prepare('INSERT OR IGNORE INTO claim_stake_processing_output VALUES (?, ?, ?)');
+    const insertConsumption = this.db.prepare('INSERT OR IGNORE INTO claim_stake_consumption VALUES (?, ?, ?)');
     this.write(() => {
-      for (const output of outputs) insert.run(profile, output.id, JSON.stringify(output));
+      for (const output of outputs) {
+        const insert = output.kind === 'consumption' ? insertConsumption : insertOutput;
+        insert.run(profile, output.id, JSON.stringify(output));
+      }
       this.db.prepare('DELETE FROM claim_stake_processing_pending WHERE profile = ? AND stake = ? AND slot = ?')
         .run(profile, observation.key, observation.slot);
     });
   }
 
-  claimStakeOutputs(profile) {
-    return this.db.prepare('SELECT output FROM claim_stake_processing_output WHERE profile = ?')
-      .all(profile).map(row => JSON.parse(row.output));
+  claimStakeResources(profile, kind) {
+    const query = kind === 'consumption'
+      ? 'SELECT output FROM claim_stake_consumption WHERE profile = ?'
+      : 'SELECT output FROM claim_stake_processing_output WHERE profile = ?';
+    return this.db.prepare(query).all(profile).map(row => JSON.parse(row.output));
+  }
+
+  consumptionObservation(profile, source, account) {
+    const row = this.db.prepare('SELECT observation FROM activity_consumption_observation WHERE profile = ? AND source = ? AND account = ?')
+      .get(profile, source, account);
+    return row && JSON.parse(row.observation);
+  }
+
+  saveConsumptionObservation(profile, after, interval) {
+    this.write(() => {
+      this.db.prepare('INSERT OR REPLACE INTO activity_consumption_observation VALUES (?, ?, ?, ?)')
+        .run(profile, after.source, after.key, JSON.stringify(after));
+      if (interval) this.db.prepare('INSERT OR IGNORE INTO activity_consumption_pending VALUES (?, ?, ?, ?, ?)')
+        .run(profile, after.source, after.key, after.slot, JSON.stringify(interval));
+    });
+  }
+
+  pendingConsumptionIntervals(profile, limit) {
+    return this.db.prepare('SELECT interval FROM activity_consumption_pending WHERE profile = ? ORDER BY slot, source, account LIMIT ?')
+      .all(profile, limit).map(row => JSON.parse(row.interval));
+  }
+
+  consumptionTransaction(profile, signature) {
+    const row = this.db.prepare('SELECT decoded FROM chain_transaction WHERE profile = ? AND signature = ?').get(profile, signature);
+    return row && JSON.parse(row.decoded);
+  }
+
+  finishConsumptionInterval(profile, after, record) {
+    this.write(() => {
+      if (record) this.db.prepare('INSERT OR IGNORE INTO activity_consumption_evidence VALUES (?, ?, ?, ?, ?, ?)')
+        .run(profile, after.source, after.key, record.signature, record.slot, JSON.stringify(record));
+      this.db.prepare('DELETE FROM activity_consumption_pending WHERE profile = ? AND source = ? AND account = ? AND slot = ?')
+        .run(profile, after.source, after.key, after.slot);
+    });
+  }
+
+  consumptionEvidence(profile) {
+    return this.db.prepare('SELECT record FROM activity_consumption_evidence WHERE profile = ? ORDER BY slot')
+      .all(profile).map(row => JSON.parse(row.record));
   }
 
   craftingCollections(profile) {

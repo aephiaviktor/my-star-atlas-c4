@@ -10,16 +10,17 @@
   const feeAsset = 'network-fees';
   const consumptionSources = [
     ...sources,
+    { id: 'stake-operations', label: 'Claim Stake Operations' },
     { id: 'cargo', label: 'Cargo' },
     { id: 'upgrading', label: 'Upgrading' },
   ];
 
-  function productionReport({ scanning, mining, crafting, stakeProduction, regionLabels = new Map(), signed = false }) {
+  function productionReport({ scanning, mining, crafting, stakeProduction, activityConsumption, regionLabels = new Map(), signed = false }) {
     const rows = new Map();
     const regions = new Map(regionLabels);
     const systems = new Map();
     const planets = new Map();
-    for (const geography of [mining?.geography, crafting?.geography, stakeProduction?.geography]) {
+    for (const geography of [mining?.geography, crafting?.geography, stakeProduction?.geography, activityConsumption?.geography]) {
       for (const { id, label } of geography?.regions ?? []) regions.set(id, label);
       for (const system of geography?.systems ?? []) systems.set(system.id, system);
       for (const planet of geography?.planets ?? []) planets.set(planet.id, planet.label);
@@ -70,11 +71,13 @@
         ...item, date, system: row.system, source: row.source, recipe: row.recipe, recipeName: row.recipeName,
       });
     }
-    for (const row of stakeProduction?.rows ?? []) add({
-      ...row,
-      date: new Date(row.time).toISOString().slice(0, 10),
-      name: row.recipeName ?? stakeProduction.resources?.[row.cargoId],
-    });
+    for (const evidence of [stakeProduction, activityConsumption]) {
+      for (const row of evidence?.rows ?? []) add({
+        ...row,
+        date: new Date(row.time).toISOString().slice(0, 10),
+        name: row.recipeName ?? evidence.resources?.[row.cargoId],
+      });
+    }
 
     const labels = { region: Object.fromEntries(regions), system: {}, planet: Object.fromEntries(planets) };
     for (const [id, system] of systems) labels.system[id] = system.label;
@@ -84,8 +87,8 @@
     };
   }
 
-  function consumptionReport({ mining, scanning }) {
-    const report = productionReport({ mining, signed: true });
+  function consumptionReport({ mining, scanning, stakeConsumption, activityConsumption }) {
+    const report = productionReport({ mining, stakeProduction: stakeConsumption, activityConsumption, signed: true });
     for (const row of scanning?.dailyFees ?? []) {
       report.rows.push({
         date: row.isoDate, cargoId: feeAsset, name: 'Network Fees (nZINK)',

@@ -4,15 +4,65 @@ import {
   getBase58Decoder, getCompiledTransactionMessageEncoder, getTransactionEncoder,
 } from '@solana/kit';
 import { sage } from '@aephia/atlas-kit/bindings';
-import { ZINK_PTR_PROGRAM_ADDRESSES } from '@aephia/atlas-kit/client';
+import { ZINK_PTR_GAME_ADDRESS, ZINK_PTR_PROGRAM_ADDRESSES } from '@aephia/atlas-kit/client';
 import { PtrStore } from '../electron/c4-ptr-store.js';
 import { createPtrSync, PTR_START_SLOT } from '../electron/c4-ptr-sync.mjs';
 import { createRecentFleetRoles, fleetRoleCheckDue, mostRecentFleetRole } from '../electron/c4-recent-fleet-roles.mjs';
+import { activityConsumptionEvidence, installedUpgradeResources } from '../electron/c4-activity-consumption.mjs';
 
 const base58 = getBase58Decoder();
 const key = n => base58.decode(new Uint8Array(32).fill(n));
 const [payer, profile, fleet] = [1, 2, 3].map(key);
 const sageProgram = ZINK_PTR_PROGRAM_ADDRESSES.sage;
+
+test('Fuel tank decreases require a successful travel transaction without a competing tank write', () => {
+  const accounts = { fleet, game: ZINK_PTR_GAME_ADDRESS };
+  const move = { action: 'StopSubwarp', program: sageProgram, accounts, fleetAddress: fleet };
+  const time = '2026-12-07T10:12:34Z';
+  const decoded = { execution: 'Success', time, events: [move] };
+  const interval = { after: { source: 'cargo', key: fleet }, previousState: 'MoveSubwarp', quantity: '52' };
+  const row = { signature: 'stop', slot: PTR_START_SLOT + 1 };
+  assert.deepEqual(activityConsumptionEvidence(decoded, interval, profile, row), {
+    ...row, time, source: 'cargo', fleet, cargoId: '2', quantity: '52',
+  });
+  const transfer = { ...move, action: 'TransferCargoToFleet' };
+  assert.equal(activityConsumptionEvidence({ ...decoded, events: [transfer, move] }, interval, profile, row), null);
+  assert.equal(activityConsumptionEvidence({ ...decoded, execution: 'Failed' }, interval, profile, row), null);
+});
+
+test('Upgrading stores verified escrow and counts only material installed after refunds', t => {
+  const store = new PtrStore(':memory:');
+  t.after(() => store.close());
+  const starbasePlayer = key(7), starSystem = key(8), upgradeProcess = key(9);
+  const time = '2026-12-07T10:12:34Z';
+  const accounts = { profileValidationProfile: profile, game: ZINK_PTR_GAME_ADDRESS, starbasePlayer, starSystem, upgradeProcess };
+  const after = { source: 'upgrading', key: starbasePlayer, slot: PTR_START_SLOT + 1, system: starSystem };
+  const evidence = (action, changes, crewDelta, slot, signature, otherActions = []) => activityConsumptionEvidence({
+    execution: 'Success', time, events: [
+      { program: sageProgram, accounts, action, parameters: { resourceId: 300, quantity: '100', crew: 4 } }, ...otherActions,
+    ],
+  }, { after, changes, crewDelta }, profile, { signature, slot });
+  const contribution = evidence('ContributeToStarbaseUpgrade', [['300', '-90']], 4, after.slot, 'escrow');
+  assert.equal(contribution.quantity, '90');
+  store.saveConsumptionObservation(profile, after, { after });
+  assert.equal(store.pendingConsumptionIntervals(profile, 1).length, 1);
+  store.finishConsumptionInterval(profile, after, contribution);
+  store.finishConsumptionInterval(profile, after, contribution);
+  assert.equal(store.pendingConsumptionIntervals(profile, 1).length, 0);
+  const [stored] = store.consumptionEvidence(profile);
+  assert.deepEqual(stored, contribution);
+  const installation = {
+    ...evidence('InstallStarbaseUpgradeResource', [['300', '18']], -4, after.slot + 5, 'install'),
+    creationSignature: 'escrow',
+  };
+  assert.deepEqual(installedUpgradeResources([stored, installation]), [{ ...installation, quantity: '72' }]);
+  assert.deepEqual(installedUpgradeResources([stored, { ...installation, creationSignature: 'other' }]), []);
+  assert.deepEqual(installedUpgradeResources([stored]), []);
+  assert.equal(evidence('CancelStarbaseUpgradeContribution', [['300', '90']], -4, after.slot + 4, 'cancel'), null);
+  assert.equal(evidence('InstallStarbaseUpgradeResource', [['300', '18']], -4, after.slot + 5, 'install', [
+    { program: sageProgram, action: 'TransferCargoToFleet', accounts: { starbasePlayer } },
+  ]), null);
+});
 
 function evidence(number, slot, action, err = null) {
   const creation = action === 'CreateFleet';

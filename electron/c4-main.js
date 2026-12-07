@@ -141,7 +141,7 @@ if (!app.requestSingleInstanceLock()) {
       const [output, { requested, baselinePending, baselineWarning }, processing] = await Promise.all([
         forProduction ? null : readCraftingOutput(ptrStore, profile, collections, references.loadCraftingRecipes),
         ptr.readCraftingBaseline(profile, collections),
-        forProduction ? null : ptr.readClaimStakeOutputs(profile, references.loadClaimStakeBuildingCatalog, {
+        forProduction ? null : ptr.readClaimStakeResources(profile, references.loadClaimStakeBuildingCatalog, {
           force: options.force === true,
         }).catch(error => ({ rows: [], warning: error.message })),
       ]);
@@ -311,21 +311,38 @@ if (!app.requestSingleInstanceLock()) {
     handle('consumption:total', async (options = {}) => {
       const owner = profileFor(await settings.get(), options.faction);
       if (!owner.profile) return { error: 'Configure a C4 player profile in Settings.' };
-      const [mining, scanning] = await Promise.all([
-        readAggregateMining(owner, options, 'consumption'),
+      const miningRequest = readAggregateMining(owner, options, 'consumption').catch(error => ({ error: error.message }));
+      const [mining, scanning, stakeConsumption, activityConsumption] = await Promise.all([
+        miningRequest,
         readScanning(owner, { ...options, fleetFilter: '', period: 'launch' }, false),
+        readStakeResources(owner.profile, options.force === true, 'consumption').catch(error => ({ warning: error.message })),
+        readActivityResources(owner.profile, options.force ? miningRequest : null).catch(error => ({ warning: error.message })),
       ]);
       return {
-        ...consumptionReport({ mining, scanning }),
+        ...consumptionReport({ mining, scanning, stakeConsumption, activityConsumption }),
         coverage: {
           scanning: { error: scanning.error, importing: scanning.needsBackfill, retry: scanning.retryBackfill },
           mining: { error: mining.error ?? mining.syncWarning, imported: Boolean(mining.historyCheckedAt) },
+          stakes: { warning: stakeConsumption.warning, pending: stakeConsumption.pending, status: stakeConsumption.status },
+          activities: {
+            warning: activityConsumption.warning, pending: activityConsumption.pending,
+            status: activityConsumption.status, fleetHistory: activityConsumption.fleetHistory,
+          },
         },
       };
     });
-    async function readStakeProduction(profile, force) {
+    async function readActivityResources(profile, sync) {
+      const [ptr, references] = await Promise.all([getPtrSync(), getReferenceData(), sync]);
+      const output = await ptr.readActivityConsumption(profile);
+      if (!output.rows.length) return output;
+      const [resources, geography] = await Promise.all([
+        references.loadResources(), references.loadSystemGeography(output.rows),
+      ]);
+      return { ...output, resources: { 2: 'Fuel', ...resources }, geography };
+    }
+    async function readStakeResources(profile, force, kind) {
       const [ptr, references] = await Promise.all([getPtrSync(), getReferenceData()]);
-      const output = await ptr.readClaimStakeOutputs(profile, references.loadClaimStakeBuildingCatalog, { force });
+      const output = await ptr.readClaimStakeResources(profile, references.loadClaimStakeBuildingCatalog, { force, kind });
       const { resources, geography } = await references.load(output.rows);
       return { ...output, resources, geography };
     }
@@ -337,7 +354,7 @@ if (!app.requestSingleInstanceLock()) {
         readScanning(owner, { ...options, fleetFilter: '', period: 'launch' }, true, true),
         readAggregateMining(owner, options, 'production'),
         readCrafting(owner, options, true),
-        readStakeProduction(owner.profile, options.force === true),
+        readStakeResources(owner.profile, options.force === true, 'production'),
       ])).map(result => result.status === 'fulfilled' ? result.value : { error: String(result.reason?.message ?? result.reason) });
       const regionLabels = scanning.dailyLoot?.some(row => row.regionId != null)
         ? await getReferenceData().then(references => references.loadRegionLabels()).catch(() => undefined)
