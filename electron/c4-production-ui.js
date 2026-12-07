@@ -140,6 +140,16 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
         stakeSources.has(row.source) && (!first || row.date < first) ? row.date : first, null);
       notes.push(firstRecorded ? `Partial Claim Stake history · first recorded ${firstRecorded} UTC` : 'Partial Claim Stake history');
       if (consumption) notes.push('Claim Stake usage measured from net decreases');
+      else if (!source || source === 'extraction') {
+        if (rows.some(row => row.basis === 'historical-deliveries')) {
+          notes.push('Includes historical extraction minimums from net deliveries');
+          details.push('Historical extraction uses matched starbase unloads of extraction-only resources, net of possible deposits. It is dated by delivery and ends before measured output for the same stake and resource.');
+        }
+        if (stakes.historicalWarning) {
+          notes.push('Historical extraction unavailable');
+          details.push(stakes.historicalWarning);
+        } else if (source && !coverage.mining.imported) notes.push('Select Refresh data to import fleet deliveries');
+      }
       if (stakes.warning) {
         notes.push('Claim Stake verification paused');
         details.push(stakes.warning);

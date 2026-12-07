@@ -52,6 +52,7 @@ export function attachScanXp(awards, observations) {
       observation.slot >= award.slot && /^\d+$/.test(observation.xpRequestedNano ?? '') && /^\d+$/.test(observation.xpAwarded ?? '');
     return {
       ...award, xpRequestedNano: verified ? observation.xpRequestedNano : null, xpAwarded: verified ? observation.xpAwarded : null,
+      ...(verified && observation.patternId != null ? { patternId: observation.patternId } : {}),
       ...(verified && observation.regionId != null ? { regionId: observation.regionId } : {}),
     };
   });
@@ -59,7 +60,10 @@ export function attachScanXp(awards, observations) {
 
 function lootOf(observation) {
   const { cargoId, quantity, rarity, patternId, regionId } = observation;
-  return { cargoId, quantity, ...(rarity != null ? { rarity, patternId } : {}), ...(regionId == null ? {} : { regionId }) };
+  return {
+    cargoId, quantity, ...(rarity != null ? { rarity } : {}), ...(patternId != null ? { patternId } : {}),
+    ...(regionId == null ? {} : { regionId }),
+  };
 }
 
 export function createScanReceiptReader(store, rpc) {
@@ -83,7 +87,7 @@ export function createScanReceiptReader(store, rpc) {
       if (award.receipt && award.slot >= (latest.get(award.receipt.signal)?.slot ?? 0)) latest.set(award.receipt.signal, award);
     }
     const newlyMatched = new Map([...matched].filter(([id, receipt]) =>
-      !saved.has(id) || (saved.get(id).regionId == null && receipt.regionId != null)));
+      !saved.has(id) || ['regionId', 'patternId', 'rarity'].some(key => saved.get(id)[key] == null && receipt[key] != null)));
     if (newlyMatched.size) store.saveScanReceipts(profile, newlyMatched);
     for (const [id, receipt] of matched) saved.set(id, receipt);
     if (!checkedByProfile.has(profile)) checkedByProfile.set(profile, new Map());

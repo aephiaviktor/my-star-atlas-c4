@@ -3,8 +3,9 @@ import { test } from 'node:test';
 import { getBase58Decoder } from '@solana/kit';
 import { sage } from '@aephia/atlas-kit/bindings';
 import { ZINK_PTR_GAME_ADDRESS as game, ZINK_PTR_PROGRAM_ADDRESSES } from '@aephia/atlas-kit/client';
-import { createClaimStakeProcessing, claimStakeOutputSources, processingInterval, verifyProcessingInterval } from '../electron/c4-claim-stake-processing.mjs';
+import { createClaimStakeProcessing, backfillClaimStakeExtraction, claimStakeOutputSources, processingInterval, verifyProcessingInterval } from '../electron/c4-claim-stake-processing.mjs';
 import { PtrStore } from '../electron/c4-ptr-store.js';
+import production from '../electron/c4-production-report.js';
 
 const base58 = getBase58Decoder();
 const key = number => base58.decode(new Uint8Array(32).fill(number));
@@ -21,6 +22,27 @@ const definitions = new Map([
 ]);
 const blockTime = 1796626950;
 const startSlot = 73_048_900;
+
+test('Historical Claim Stake extraction uses net deliveries before measured output for the same stake and resource', () => {
+  const delivery = { claimStake: stake, resource: '326', resourceName: 'Hydrogen',
+    quantity: '640', netQuantity: '600', system, planet: body };
+  const measured = { stake, cargoId: '326', quantity: '300', time: '2026-12-07T10:00:00Z',
+    system, planet: body, source: 'extraction' };
+  const history = backfillClaimStakeExtraction([measured], [
+    { ...delivery, time: '2026-12-06T15:00:00Z' },
+    { ...delivery, time: '2026-12-07T09:00:00Z' },
+    { ...delivery, time: '2026-12-07T11:00:00Z' },
+    { ...delivery, time: '2026-12-06T10:00:00Z', resource: '2' },
+    { ...delivery, time: '2026-12-06T19:00:00Z', netQuantity: '0' },
+    { ...delivery, time: '2026-12-07T09:00:00Z', claimStake: other },
+  ], definitions);
+  const report = production.productionReport({ stakeProduction: { rows: [...history, measured], resources: { 326: 'Hydrogen' } } });
+  assert.deepEqual(report.rows.map(({ date, entity, source, quantity, basis }) => [date, entity, source, quantity, basis]), [
+    ['2026-12-06', 'stake:' + stake, 'extraction', '600', 'historical-deliveries'],
+    ['2026-12-07', 'stake:' + other, 'extraction', '600', 'historical-deliveries'],
+    ['2026-12-07', 'stake:' + stake, 'extraction', '300', undefined],
+  ]);
+});
 
 function observation(amounts, tick) {
   const bytes = sage.getClaimStakeInstanceEncoder().encode({

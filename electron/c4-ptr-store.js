@@ -23,7 +23,7 @@ class PtrStore {
       );
       CREATE TABLE IF NOT EXISTS scan_receipt (
         profile TEXT NOT NULL, recovery_id TEXT NOT NULL, cargo_id INTEGER NOT NULL, quantity TEXT NOT NULL,
-        region_id INTEGER,
+        region_id INTEGER, pattern_id INTEGER, rarity TEXT,
         PRIMARY KEY (profile, recovery_id)
       );
       CREATE TABLE IF NOT EXISTS scan_history (
@@ -94,6 +94,12 @@ class PtrStore {
     const receiptColumns = this.db.prepare('PRAGMA table_info(scan_receipt)').all();
     if (!receiptColumns.some(column => column.name === 'region_id')) {
       this.db.exec('ALTER TABLE scan_receipt ADD COLUMN region_id INTEGER');
+    }
+    if (!receiptColumns.some(column => column.name === 'pattern_id')) {
+      this.db.exec('ALTER TABLE scan_receipt ADD COLUMN pattern_id INTEGER');
+    }
+    if (!receiptColumns.some(column => column.name === 'rarity')) {
+      this.db.exec('ALTER TABLE scan_receipt ADD COLUMN rarity TEXT');
     }
   }
 
@@ -188,20 +194,27 @@ class PtrStore {
   }
 
   scanReceipts(profile) {
-    const rows = this.db.prepare('SELECT recovery_id, cargo_id, quantity, region_id FROM scan_receipt WHERE profile = ?').all(profile);
-    return new Map(rows.map(({ recovery_id, cargo_id, quantity, region_id }) => [
-      recovery_id, { cargoId: cargo_id, quantity, ...(region_id == null ? {} : { regionId: region_id }) },
+    const rows = this.db.prepare('SELECT recovery_id, cargo_id, quantity, region_id, pattern_id, rarity FROM scan_receipt WHERE profile = ?').all(profile);
+    return new Map(rows.map(({ recovery_id, cargo_id, quantity, region_id, pattern_id, rarity }) => [
+      recovery_id, {
+        cargoId: cargo_id, quantity, ...(region_id == null ? {} : { regionId: region_id }),
+        ...(pattern_id == null ? {} : { patternId: pattern_id }), ...(rarity == null ? {} : { rarity }),
+      },
     ]));
   }
 
   saveScanReceipts(profile, receipts) {
     const insert = this.db.prepare(`
-      INSERT INTO scan_receipt (profile, recovery_id, cargo_id, quantity, region_id) VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT (profile, recovery_id) DO UPDATE SET region_id = excluded.region_id
-      WHERE scan_receipt.region_id IS NULL AND excluded.region_id IS NOT NULL
+      INSERT INTO scan_receipt (profile, recovery_id, cargo_id, quantity, region_id, pattern_id, rarity) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (profile, recovery_id) DO UPDATE SET
+        region_id = COALESCE(scan_receipt.region_id, excluded.region_id),
+        pattern_id = COALESCE(scan_receipt.pattern_id, excluded.pattern_id),
+        rarity = COALESCE(scan_receipt.rarity, excluded.rarity)
     `);
     this.write(() => {
-      for (const [id, { cargoId, quantity, regionId }] of receipts) insert.run(profile, id, cargoId, quantity, regionId ?? null);
+      for (const [id, { cargoId, quantity, regionId, patternId, rarity }] of receipts) {
+        insert.run(profile, id, cargoId, quantity, regionId ?? null, patternId ?? null, rarity ?? null);
+      }
     });
   }
 

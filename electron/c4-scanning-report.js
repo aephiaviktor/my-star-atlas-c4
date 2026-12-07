@@ -1,4 +1,4 @@
-const { buildScanBreakdowns, scanRarity, scanPatternLabel } = require('./c4-scanning-breakdowns');
+const { buildScanBreakdowns, scanRarity, scanPatternLabel, SCAN_PATTERNS } = require('./c4-scanning-breakdowns');
 const DAY_MS = 86_400_000;
 const PTR_LAUNCH_DAY = Date.UTC(2026, 10, 21);
 
@@ -20,7 +20,7 @@ function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {}
   const regionIdFor = event => receipts.get(event.id)?.regionId ?? event.regionId
     ?? regionByLootProfile.get(event.scanLootProfile) ?? regionByAttempt.get(event.attemptId) ?? null;
   const regionValue = id => id == null ? 'unknown' : String(id);
-  const patternValue = event => String(event.patternId ?? receipts.get(event.id)?.patternId ?? 'unknown');
+  const patternValue = event => String(receipts.get(event.id)?.patternId ?? event.patternId ?? 'unknown');
   const regions = new Set();
 
   for (const event of scans) {
@@ -54,7 +54,10 @@ function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {}
   const labels = new Map();
   for (const { label } of fleets.values()) labels.set(label, (labels.get(label) ?? 0) + 1);
   const fleetEvents = selectedFleet ? regionalEvents.filter(({ value }) => value === selectedFleet) : regionalEvents;
-  const patterns = new Set(fleetEvents.filter(({ event }) => event.kind !== 'fee').map(({ event }) => patternValue(event)));
+  const patterns = new Set([
+    ...SCAN_PATTERNS.map((_, index) => String(index)),
+    ...Object.keys(patternNames).filter(value => /^\d+$/.test(value)),
+  ]);
   const selectedPattern = patterns.has(patternFilter) ? patternFilter : '';
   const matchesPattern = event => !selectedPattern || patternValue(event) === selectedPattern;
 
@@ -127,7 +130,7 @@ function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {}
       (!selectedFleet || selectedFleet === JSON.stringify([award.fleetAddress, award.lifetimeId]));
   });
   const dailyRows = [];
-  if (days.size || selectedAwards.length) {
+  if (days.size || selectedAwards.length || selectedPattern) {
     for (let day = cutoff; day <= today; day += DAY_MS) {
       const row = days.get(day);
       dailyRows.push({
@@ -146,7 +149,8 @@ function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {}
     regions: [...regions].map(value => ({
       value, label: value === 'unknown' ? 'Unknown region' : regionLabels.get(value) ?? `Region ${value}`,
     })).sort(byLabel),
-    patterns: [...patterns].map(value => ({ value, label: scanPatternLabel(value, patternNames) })).sort(byLabel),
+    patterns: [...patterns].sort((a, b) => Number(a) - Number(b))
+      .map(value => ({ value, label: scanPatternLabel(value, patternNames) })),
     total, completed, hits, misses, recoveries, failures, verifiedReceipts,
     hitRate: hits + misses ? hits / (hits + misses) : null,
     feeRaw: feeRaw.toString(), feeTransactions,

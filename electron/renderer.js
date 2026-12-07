@@ -2448,7 +2448,10 @@ function renderScanBreakdowns(result) {
   for (const id of ['loot-chart', 'patterns', 'xp']) document.querySelector(`#c4-scan-${id}`).hidden = false;
   const [selected] = groups;
 
-  const patternRows = groups.filter(group => group.value && group.attempts).sort((a, b) => b.attempts - a.attempts);
+  const patternGroups = new Map(groups.map(group => [group.value, group]));
+  const patternRows = result.patterns.filter(pattern => !result.selectedPattern || pattern.value === result.selectedPattern)
+    .map(pattern => patternGroups.get(pattern.value) ?? { ...pattern, attempts: 0, attemptShare: selected.attempts ? 0 : null });
+  if (!result.selectedPattern && patternGroups.get('unknown')?.attempts) patternRows.push(patternGroups.get('unknown'));
   renderScanStatRows(document.querySelector('#c4-scan-pattern-rows'), patternRows.map(group => ({
     label: group.label, count: group.attempts, share: group.attemptShare,
     rates: [group.xpPerAttempt, group.rareDropsPer100Attempts],
@@ -2459,12 +2462,15 @@ function renderScanBreakdowns(result) {
 
   const xpChart = document.querySelector('#c4-scan-xp-bars');
   const awarded = BigInt(selected.awarded).toLocaleString();
-  setText(document.querySelector('#c4-scan-xp-total'), selected.verified ? `${awarded} XP awarded` : '—');
+  const noActivity = !result.total && !result.recoveries && !selected.unverified;
+  setText(document.querySelector('#c4-scan-xp-total'), selected.verified || noActivity ? `${awarded} XP awarded` : '—');
   const xpTotals = selected.verified ? `${formatDecimal(selected.requested)} requested · ${awarded} awarded · ` : '';
   setText(document.querySelector('#c4-scan-xp-coverage'), xpTotals + `${formatWholeNumber(selected.verified)} verified XP receipts` +
     (selected.unverified ? ` · ${formatWholeNumber(selected.unverified)} outcomes lack XP receipts` : ''));
   const maxXp = selected.verified ? Math.max(1, ...selected.rows.flatMap(row => [Number(row.requested), Number(row.awarded)])) : null;
-  resetScanBarChart(xpChart, selected.rows.length, maxXp, 'No verified XP for this selection yet.');
+  const emptyXp = selected.unverified ? 'XP receipts are unavailable for these scan outcomes.'
+    : noActivity ? 'No scan activity for this selection.' : 'No verified XP for this selection yet.';
+  resetScanBarChart(xpChart, selected.rows.length, maxXp, emptyXp);
   if (maxXp) for (const row of selected.rows) {
     const day = document.createElement('div');
     day.className = 'resource-chart-bar';

@@ -352,7 +352,7 @@ test('WebSocket saves the region, rarity and both XP amounts for matching finali
     data: [Buffer.from(sage.getScanSignalEncoder().encode({
       ...empty, gameId: ZINK_PTR_GAME_ADDRESS, ownerProfile: profile, fleet, status, sequence,
       commitSlot: BigInt(PTR_START_SLOT + 12), cargoId: 7, acceptedQuantity: 42n,
-      rewardXp, xpAwarded, rarity: sage.ScanRarity.Legendary, scanPatternId: 1, regionId: 1,
+      rewardXp, xpAwarded, rarity: sage.ScanRarity.Legendary, scanPatternId: 0, regionId: 1,
     })).toString('base64'), 'base64'],
   });
   const publish = (subscription, account) => event({
@@ -374,9 +374,11 @@ test('WebSocket saves the region, rarity and both XP amounts for matching finali
   let rereads = 0;
   const read = createScanReceiptReader(store, { async call() { rereads += 1; } });
   assert.deepEqual([...await read(profile, [recovery, wrong, tooLate])], [['real', {
-    cargoId: 7, quantity: '42', rarity: 'Legendary', patternId: 1, regionId: 1,
+    cargoId: 7, quantity: '42', rarity: 'Legendary', patternId: 0, regionId: 1,
   }]]);
-  assert.deepEqual(store.scanReceipts(profile).get(recovery.id), { cargoId: 7, quantity: '42', regionId: 1 });
+  assert.deepEqual(store.scanReceipts(profile).get(recovery.id), {
+    cargoId: 7, quantity: '42', regionId: 1, patternId: 0, rarity: 'Legendary',
+  });
   const awards = attachScanXp([
     { ...recovery, status: 'recovered' },
     { ...tooLate, status: 'recovered' },
@@ -386,6 +388,7 @@ test('WebSocket saves the region, rarity and both XP amounts for matching finali
   assert.deepEqual(awards.map(({ xpRequestedNano, xpAwarded }) => [xpRequestedNano, xpAwarded]), [
     ['20879808810', '20'], [null, null], ['7232977941', '0'], [null, null],
   ]);
+  assert.deepEqual(awards.map(({ patternId }) => patternId), [0, undefined, 0, undefined]);
   assert.equal(rereads, 0);
   assert.equal(store.scanReceiptObservations(key(12)).size, 0);
 });

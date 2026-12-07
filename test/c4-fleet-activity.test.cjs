@@ -275,7 +275,14 @@ test('Region and pattern filter attempts, including misses, and their matching r
   };
   const report = scanningReport(source, '["fleet","first"]', Date.parse(time), 7, { regionFilter: '1', patternFilter: '1' });
   assert.deepEqual(report.regions.map(({ label }) => label), ['1 - Eternity', '2 - Arcoval', 'Unknown region']);
-  assert.deepEqual(report.patterns.map(({ label }) => label), ['Broad Spectrum', 'Focused Array']);
+  assert.deepEqual(report.patterns.map(({ label }) => label), [
+    'Broad Spectrum', 'Focused Array', 'Enhanced Signal Pattern', 'Deep Resonance Pattern', 'Spatial Anomaly Pattern',
+  ]);
+  for (const patternFilter of ['3', '4']) {
+    const inactive = scanningReport(source, '', Date.parse(time), 7, { patternFilter });
+    assert.deepEqual([inactive.selectedPattern, inactive.total, inactive.recoveries, inactive.breakdowns[0].awarded],
+      [patternFilter, 0, 0, '0']);
+  }
   assert.deepEqual([report.total, report.hits, report.misses, report.hitRate, report.recoveries], [2, 1, 1, 0.5, 1]);
   assert.equal(report.days.at(-1).value, 2);
   assert.equal(report.breakdowns[0].awarded, '40');
@@ -288,6 +295,23 @@ test('Region and pattern filter attempts, including misses, and their matching r
   assert.equal(unknown.total, 1);
   assert.equal(unknown.hitRate, null);
   assert.equal(unknown.breakdowns[0].awarded, '0');
+});
+
+test('Broad filter keeps loot and XP identified by verified pattern zero', () => {
+  const fleetFields = { fleetAddress: 'fleet', lifetimeId: 'first', label: 'SF-01', time };
+  const source = {
+    scans: [
+      { ...fleetFields, kind: 'attempt', patternId: 0 },
+      { ...fleetFields, kind: 'attempt', patternId: 1 },
+      { ...fleetFields, kind: 'recovery', id: 'broad' },
+    ],
+    receipts: new Map([['broad', { cargoId: 7, quantity: '42', patternId: 0 }]]),
+    xpAwards: [{ ...fleetFields, patternId: 0, xpRequestedNano: '20000000000', xpAwarded: '20' }],
+  };
+  const report = scanningReport(source, '', Date.parse(time), 7, { patternFilter: '0' });
+  assert.deepEqual([report.selectedPattern, report.total, report.recoveries, report.breakdowns[0].awarded], ['0', 1, 1, '20']);
+  assert.equal(report.breakdowns[0].rows.at(-1).stacks[0].count, 1);
+  assert.equal(report.loot[0].quantity, '42');
 });
 
 test('Pattern comparison assigns verified rewards only to attempts inside the selected period', () => {

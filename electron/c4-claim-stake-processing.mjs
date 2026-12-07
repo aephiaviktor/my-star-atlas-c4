@@ -91,6 +91,27 @@ export function claimStakeOutputSources(buildings, definitions) {
   return sources;
 }
 
+export function backfillClaimStakeExtraction(observedRows, deliveries, definitions) {
+  // Only use materials unique to extraction across the building catalog.
+  const sources = claimStakeOutputSources([...definitions.keys()].map(id => [id]), definitions);
+  const firstObservedDay = new Map();
+  for (const row of observedRows) {
+    if (row.source !== 'extraction') continue;
+    const key = JSON.stringify([row.stake, String(row.cargoId)]);
+    const day = row.time.slice(0, 10);
+    if (!firstObservedDay.has(key) || day < firstObservedDay.get(key)) firstObservedDay.set(key, day);
+  }
+  return deliveries.flatMap(delivery => {
+    const { claimStake: stake, resource, resourceName: name, netQuantity, time, planet, system } = delivery;
+    if (BigInt(netQuantity) <= 0n || sources.get(Number(resource)) !== 'extraction') return [];
+    const cutover = firstObservedDay.get(JSON.stringify([stake, String(resource)]));
+    // A later unload can include extraction already counted in the balance history.
+    if (cutover && time.slice(0, 10) >= cutover) return [];
+    return [{ time, stake, cargoId: String(resource), name, quantity: netQuantity, planet, system,
+      source: 'extraction', basis: 'historical-deliveries' }];
+  });
+}
+
 function claimStakeProcessingInputs(buildings, definitions) {
   const inputs = new Set();
   // Fuel also powers the stake itself, so a net Fuel decrease cannot be split by use.

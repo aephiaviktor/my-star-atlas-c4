@@ -1,10 +1,18 @@
 const RARITIES = ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary', 'Anomalous', 'Unknown'];
 const RARE_OR_BETTER = new Set(['Rare', 'Epic', 'Legendary', 'Anomalous']);
 const NANO_PER_XP = 1_000_000_000n;
+const SCAN_PATTERNS = [
+  'Broad Spectrum Pattern',
+  'Focused Array Pattern',
+  'Enhanced Signal Pattern',
+  'Deep Resonance Pattern',
+  'Spatial Anomaly Pattern',
+];
 
 const scanRarity = value => RARITIES.includes(value) ? value : 'Unknown';
 const scanPatternLabel = (value, names) =>
-  value === '' ? 'All patterns' : value === 'unknown' ? 'Unknown pattern' : names[value] ?? `Pattern ${value}`;
+  value === '' ? 'All patterns' : value === 'unknown' ? 'Unknown pattern'
+    : names[value] ?? SCAN_PATTERNS[value] ?? `Pattern ${value}`;
 
 function requestedXp(nanoXp) {
   const fraction = String(nanoXp % NANO_PER_XP).padStart(9, '0').replace(/0+$/, '');
@@ -34,7 +42,7 @@ function buildScanBreakdowns({ events, xpAwards, days, receipts, resources, patt
     }
     if (event.kind !== 'recovery') continue;
     const receipt = receipts.get(event.id);
-    for (const current of patternGroups(event.patternId ?? receipt?.patternId)) {
+    for (const current of patternGroups(receipt?.patternId ?? event.patternId)) {
       current.recoveries += 1;
       if (!receipt) continue;
       current.verifiedReceipts += 1;
@@ -110,4 +118,4 @@ function buildScanBreakdowns({ events, xpAwards, days, receipts, resources, patt
   });
 }
 
-module.exports = { buildScanBreakdowns, scanRarity, scanPatternLabel };
+module.exports = { buildScanBreakdowns, scanRarity, scanPatternLabel, SCAN_PATTERNS };

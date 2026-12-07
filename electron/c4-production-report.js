@@ -37,14 +37,14 @@
       if (stake.planetId && stake.planet) planets.set(stake.planetId, stake.planet);
     }
 
-    function add({ date, cargoId, name, quantity, region, system, planet, source, recipe, recipeName, fleet, stake }) {
+    function add({ date, cargoId, name, quantity, region, system, planet, source, recipe, recipeName, fleet, stake, basis }) {
       const units = BigInt(quantity);
       if (signed ? units === 0n : units <= 0n) return;
       const item = String(cargoId);
       const regionId = region ?? systems.get(system)?.region;
       const location = regionId != null && regionId !== 'unresolved' ? String(regionId) : null;
       const entity = stake ? 'stake:' + stake : fleet ? 'fleet:' + fleet : null;
-      const key = JSON.stringify([date, item, location, system, planet, source, recipe, entity]);
+      const key = JSON.stringify([date, item, location, system, planet, source, recipe, entity, basis]);
       const row = rows.get(key);
       if (row) row.quantity += units;
       else rows.set(key, {
@@ -52,6 +52,7 @@
         region: location, system: system ?? null, planet: planet ?? null,
         recipe: recipe ?? null, recipeName: recipeName ?? null, entity,
         entityName: stake ? stakes.get(stake)?.name ?? 'Claim Stake' : fleet ?? null,
+        ...(basis ? { basis } : {}),
       });
     }
 
@@ -75,7 +76,7 @@
       for (const row of evidence?.rows ?? []) add({
         ...row,
         date: new Date(row.time).toISOString().slice(0, 10),
-        name: row.recipeName ?? evidence.resources?.[row.cargoId],
+        name: row.recipeName ?? row.name ?? evidence.resources?.[row.cargoId],
       });
     }
 
