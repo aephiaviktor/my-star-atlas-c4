@@ -1,9 +1,10 @@
-const { buildScanBreakdowns } = require('./c4-scanning-breakdowns');
+const { buildScanBreakdowns, scanRarity, scanPatternLabel } = require('./c4-scanning-breakdowns');
 const DAY_MS = 86_400_000;
 const PTR_LAUNCH_DAY = Date.UTC(2026, 10, 21);
 
-function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {}, xpAwards = [], patternNames = {} },
-  requestedFleet = '', now = Date.now(), period = 30) {
+function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {}, xpAwards = [], patternNames = {},
+  regionLabels = new Map(), regionByLootProfile = new Map() },
+  requestedFleet = '', now = Date.now(), period = 30, { regionFilter = '', patternFilter = '' } = {}) {
   const range = period === 'launch' ? period : [7, 14, 30].includes(Number(period)) ? Number(period) : 30;
   const today = Math.floor(now / DAY_MS) * DAY_MS;
   const cutoff = range === 'launch' ? PTR_LAUNCH_DAY : today - (range - 1) * DAY_MS;
@@ -11,18 +12,34 @@ function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {}
   const days = new Map();
   const fleets = new Map();
   const events = [];
+  const regionByAttempt = new Map();
+  for (const event of [...scans.filter(scan => scan.kind === 'recovery'), ...xpAwards]) {
+    const regionId = receipts.get(event.id)?.regionId ?? event.regionId;
+    if (event.attemptId && regionId != null) regionByAttempt.set(event.attemptId, regionId);
+  }
+  const regionIdFor = event => receipts.get(event.id)?.regionId ?? event.regionId
+    ?? regionByLootProfile.get(event.scanLootProfile) ?? regionByAttempt.get(event.attemptId) ?? null;
+  const regionValue = id => id == null ? 'unknown' : String(id);
+  const patternValue = event => String(event.patternId ?? receipts.get(event.id)?.patternId ?? 'unknown');
+  const regions = new Set();
 
   for (const event of scans) {
     const time = Date.parse(event.time);
-    if (!Number.isFinite(time) || time < Math.min(cutoff, today - 29 * DAY_MS) || time > now) continue;
+    if (!Number.isFinite(time) || time < Math.min(PTR_LAUNCH_DAY, cutoff) || time > now) continue;
     const value = JSON.stringify([event.fleetAddress, event.lifetimeId]);
+    const regionId = regionIdFor(event);
+    if (event.kind !== 'fee') regions.add(regionValue(regionId));
+    events.push({ event, value, regionId, day: Math.floor(time / DAY_MS) * DAY_MS });
+  }
+  const selectedRegion = regions.has(regionFilter) ? regionFilter : '';
+  const regionalEvents = selectedRegion ? events.filter(row => regionValue(row.regionId) === selectedRegion) : events;
+  for (const { event, value } of regionalEvents) {
     if (!fleets.has(value)) {
       fleets.set(value, {
         value, label: event.label, instanceSlot: event.createdSlot ?? event.observedFromSlot, total: 0,
       });
     }
     if (event.kind === 'attempt') fleets.get(value).total += 1;
-    if (time >= cutoff) events.push({ event, value, day: Math.floor(time / DAY_MS) * DAY_MS });
   }
 
   let selectedFleet = fleets.has(requestedFleet) ? requestedFleet : '';
@@ -36,14 +53,19 @@ function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {}
   }
   const labels = new Map();
   for (const { label } of fleets.values()) labels.set(label, (labels.get(label) ?? 0) + 1);
+  const fleetEvents = selectedFleet ? regionalEvents.filter(({ value }) => value === selectedFleet) : regionalEvents;
+  const patterns = new Set(fleetEvents.filter(({ event }) => event.kind !== 'fee').map(({ event }) => patternValue(event)));
+  const selectedPattern = patterns.has(patternFilter) ? patternFilter : '';
+  const matchesPattern = event => !selectedPattern || patternValue(event) === selectedPattern;
 
   let total = 0, completed = 0, hits = 0, misses = 0, recoveries = 0, failures = 0, verifiedReceipts = 0;
   let feeRaw = 0n, feeTransactions = 0;
   const loot = new Map();
+  const lootByRarity = new Map();
   const dailyLoot = new Map();
   const dailyFees = new Map();
-  const selectedEvents = selectedFleet ? events.filter(({ value }) => value === selectedFleet) : events;
-  for (const { event, value, day } of selectedEvents) {
+  const selectedEvents = fleetEvents.filter(({ event, day }) => day >= cutoff && matchesPattern(event));
+  for (const { event, value, day, regionId } of selectedEvents) {
     if (!days.has(day)) days.set(day, { attempts: 0, feeRaw: 0n });
     const daily = days.get(day);
     switch (event.kind) {
@@ -59,10 +81,14 @@ function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {}
         const receipt = receipts.get(event.id);
         if (!receipt) break;
         verifiedReceipts += 1;
-        const { cargoId, regionId = null } = receipt;
+        const { cargoId } = receipt;
         const quantity = BigInt(receipt.quantity);
         if (quantity <= 0n) break;
         loot.set(cargoId, (loot.get(cargoId) ?? 0n) + quantity);
+        const rarity = scanRarity(receipt.rarity);
+        if (!lootByRarity.has(rarity)) lootByRarity.set(rarity, new Map());
+        const amounts = lootByRarity.get(rarity);
+        amounts.set(cargoId, (amounts.get(cargoId) ?? 0n) + quantity);
         const key = JSON.stringify([day, event.fleetAddress, event.lifetimeId, regionId, cargoId]);
         const dailyItem = dailyLoot.get(key);
         if (dailyItem) dailyItem.quantity += quantity;
@@ -94,8 +120,14 @@ function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {}
     }
   }
 
+  const selectedAwards = xpAwards.filter(award => {
+    const time = Date.parse(award.time);
+    return time >= cutoff && time <= now && matchesPattern(award) &&
+      (!selectedRegion || regionValue(regionIdFor(award)) === selectedRegion) &&
+      (!selectedFleet || selectedFleet === JSON.stringify([award.fleetAddress, award.lifetimeId]));
+  });
   const dailyRows = [];
-  if (days.size || xpAwards.length) {
+  if (days.size || selectedAwards.length) {
     for (let day = cutoff; day <= today; day += DAY_MS) {
       const row = days.get(day);
       dailyRows.push({
@@ -104,26 +136,28 @@ function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {}
       });
     }
   }
-  const selectedAwards = xpAwards.filter(award => {
-    const time = Date.parse(award.time);
-    return time >= cutoff && time <= now &&
-      (!selectedFleet || selectedFleet === JSON.stringify([award.fleetAddress, award.lifetimeId]));
-  });
+  const lootItems = quantities => [...quantities].map(([cargoId, quantity]) => ({
+    cargoId, label: resources[cargoId] || `Cargo #${cargoId}`, quantity: String(quantity),
+  })).sort((a, b) => a.label.localeCompare(b.label));
+  const byLabel = (a, b) => a.label.localeCompare(b.label, undefined, { numeric: true });
   return {
     ok: true, scanActivity: true, checkedAt, period: range, periodLabel: range === 'launch' ? 'Since PTR 3.2 launch' : `Last ${range} days`,
-    cutoff, days: dailyRows, selectedFleet,
+    cutoff, days: dailyRows, selectedRegion, selectedFleet, selectedPattern,
+    regions: [...regions].map(value => ({
+      value, label: value === 'unknown' ? 'Unknown region' : regionLabels.get(value) ?? `Region ${value}`,
+    })).sort(byLabel),
+    patterns: [...patterns].map(value => ({ value, label: scanPatternLabel(value, patternNames) })).sort(byLabel),
     total, completed, hits, misses, recoveries, failures, verifiedReceipts,
     hitRate: hits + misses ? hits / (hits + misses) : null,
     feeRaw: feeRaw.toString(), feeTransactions,
     dailyFees: [...dailyFees.values()].map(row => ({ ...row, quantity: row.quantity.toString() })),
     breakdowns: buildScanBreakdowns({ events: selectedEvents, xpAwards: selectedAwards, days: dailyRows, receipts, resources, patternNames }),
     dailyLoot: [...dailyLoot.values()].map(row => ({ ...row, quantity: String(row.quantity) })),
-    loot: [...loot].map(([cargoId, quantity]) => ({
-      cargoId, label: resources[cargoId] || `Cargo #${cargoId}`, quantity: quantity.toString(),
-    })).sort((a, b) => a.label.localeCompare(b.label)),
+    loot: lootItems(loot),
+    lootByRarity: Object.fromEntries([...lootByRarity].map(([rarity, quantities]) => [rarity, lootItems(quantities)])),
     fleets: [...fleets.values()].map(({ value, label, total, instanceSlot }) => ({
       value, label: labels.get(label) > 1 ? `${label} · ${instanceSlot}` : label, total,
-    })).sort((a, b) => a.label.localeCompare(b.label)),
+    })).sort(byLabel),
   };
 }
 

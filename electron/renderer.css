@@ -1486,7 +1486,7 @@ select:focus {
   color: var(--muted);
 }
 
-.c4-scan-pattern-filter {
+#c4-scan-rarity-filter {
   display: block;
   width: auto;
   max-width: 100%;

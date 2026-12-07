@@ -248,3 +248,74 @@ test('daily loot rolls up verified quantities without merging regions or fleet l
   const filtered = scanningReport(source, '["fleet","second"]', Date.parse(time), 7);
   assert.deepEqual(filtered.dailyLoot, [report.dailyLoot.at(-1)]);
 });
+
+test('Region and pattern filter attempts, including misses, and their matching rewards', () => {
+  const signal = (action, sequence, scanPatternId, scanLootProfile) => activity(action, {
+    accounts: { scanSignal: 'signal', scanLootProfile },
+    parameters: { expectedSequence: String(sequence), scanPatternId },
+  });
+  const rows = transactions([
+    signal('DetectSignal', 20, 1, 'eternity'), signal('ResolveSignal', 21), signal('RecoverSignal', 22),
+    signal('DetectSignal', 24, 1, 'eternity'), signal('ResolveSignal', 25), signal('AcknowledgeScanResult', 26),
+    signal('DetectSignal', 30, 0, 'eternity'), signal('ResolveSignal', 31), signal('RecoverSignal', 32),
+    signal('DetectSignal', 34, 1, 'arcoval'), signal('ResolveSignal', 35), signal('AcknowledgeScanResult', 36),
+    activity('Scan'),
+  ]);
+  const { scans, awards } = projectFleetActivity(rows);
+  const source = {
+    scans, checkedAt: time,
+    receipts: new Map([
+      ['tx-2:0:outer', { cargoId: 7, quantity: '5', rarity: 'Rare' }],
+      ['tx-8:0:outer', { cargoId: 8, quantity: '24', rarity: 'Common' }],
+    ]),
+    xpAwards: awards.map(award => ({ ...award, xpRequestedNano: '20000000000', xpAwarded: '20' })),
+    regionLabels: new Map([['1', '1 - Eternity'], ['2', '2 - Arcoval']]),
+    regionByLootProfile: new Map([['eternity', 1], ['arcoval', 2]]),
+    patternNames: { 0: 'Broad Spectrum', 1: 'Focused Array' },
+  };
+  const report = scanningReport(source, '["fleet","first"]', Date.parse(time), 7, { regionFilter: '1', patternFilter: '1' });
+  assert.deepEqual(report.regions.map(({ label }) => label), ['1 - Eternity', '2 - Arcoval', 'Unknown region']);
+  assert.deepEqual(report.patterns.map(({ label }) => label), ['Broad Spectrum', 'Focused Array']);
+  assert.deepEqual([report.total, report.hits, report.misses, report.hitRate, report.recoveries], [2, 1, 1, 0.5, 1]);
+  assert.equal(report.days.at(-1).value, 2);
+  assert.equal(report.breakdowns[0].awarded, '40');
+  assert.equal(report.dailyLoot[0].regionId, 1);
+  assert.deepEqual(report.lootByRarity.Rare.map(({ quantity }) => quantity), ['5']);
+  assert.equal(report.lootByRarity.Common, undefined);
+  assert.deepEqual([report.breakdowns[1].xpPerAttempt, report.breakdowns[1].rareDropsPer100Attempts], [20, 50]);
+
+  const unknown = scanningReport(source, '', Date.parse(time), 'launch', { regionFilter: 'unknown' });
+  assert.equal(unknown.total, 1);
+  assert.equal(unknown.hitRate, null);
+  assert.equal(unknown.breakdowns[0].awarded, '0');
+});
+
+test('Pattern comparison assigns verified rewards only to attempts inside the selected period', () => {
+  const scan = (kind, attemptId, fields = {}) => ({
+    kind, attemptId, patternId: 1, fleetAddress: 'fleet', lifetimeId: 'first', label: 'SF-01', time, ...fields,
+  });
+  const before = scan('attempt', 'yesterday', { time: '2026-12-02T23:59:59Z' });
+  const current = scan('attempt', 'today');
+  const recovery = scan('recovery', 'yesterday', { id: 'old-recovery' });
+  const report = scanningReport({
+    scans: [before, current, recovery],
+    receipts: new Map([['old-recovery', { cargoId: 7, quantity: '9', rarity: 'Epic', regionId: 1 }]]),
+    xpAwards: [
+      { ...recovery, xpRequestedNano: '20000000000', xpAwarded: '20' },
+      { ...current, xpRequestedNano: '6000000000', xpAwarded: '6', regionId: 1 },
+    ],
+  }, '', Date.parse(time), 7, { regionFilter: '1' });
+  assert.deepEqual([report.total, report.recoveries, report.breakdowns[1].awarded], [2, 1, '26']);
+
+  before.time = '2026-11-26T23:59:59Z';
+  const later = scanningReport({
+    scans: [before, current, recovery],
+    receipts: new Map([['old-recovery', { cargoId: 7, quantity: '9', rarity: 'Epic', regionId: 1 }]]),
+    xpAwards: [
+      { ...recovery, xpRequestedNano: '20000000000', xpAwarded: '20' },
+      { ...current, xpRequestedNano: '6000000000', xpAwarded: '6', regionId: 1 },
+    ],
+  }, '', Date.parse(time), 7, { regionFilter: '1' });
+  assert.deepEqual([later.total, later.breakdowns[1].awarded, later.breakdowns[1].xpPerAttempt], [1, '26', 6]);
+  assert.equal(later.breakdowns[1].rareDropsPer100Attempts, null);
+});

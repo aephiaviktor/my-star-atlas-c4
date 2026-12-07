@@ -35,6 +35,8 @@ function recordScan(scans, awards, lifetime, event, evidence) {
   if (action === 'Scan' || action === 'DetectSignal') {
     const attempt = { ...evidence, kind: 'attempt', completed: action === 'Scan', outcome: null,
       patternId: event.parameters?.scanPatternId ?? null,
+      scanLootProfile: event.accounts?.scanLootProfile ?? null,
+      attemptId: `${evidence.signature}:${evidence.instructionIndex}:${evidence.innerIndex ?? 'outer'}`,
     };
     scans.push(attempt);
     lifetime.scan = signal && sequence !== null ? { signal, sequence, attempt } : null;
@@ -56,15 +58,18 @@ function recordScan(scans, awards, lifetime, event, evidence) {
   if (offset === 1n && (action === 'ResolveSignal' || action === 'ForfeitScanSignalEntropy')) {
     scan.miss = {
       ...evidence, status: 'no-contact', patternId: scan.attempt.patternId,
+      attemptId: scan.attempt.attemptId, scanLootProfile: scan.attempt.scanLootProfile,
       receipt: { signal, sequence: String(sequence + 1n), attemptSlot: scan.attempt.slot },
     };
     awards.push(scan.miss);
   }
   if (action === 'RecoverSignal') {
+    const attempt = offset === 2n ? scan.attempt : null;
     const recovery = {
       ...evidence, kind: 'recovery', status: 'recovered', id: `${evidence.signature}:${evidence.instructionIndex}:${evidence.innerIndex ?? 'outer'}`,
-      patternId: offset === 2n ? scan.attempt.patternId : null,
-      receipt: offset === 2n ? { signal, sequence: String(sequence + 1n), attemptSlot: scan.attempt.slot } : null,
+      patternId: attempt?.patternId ?? null,
+      attemptId: attempt?.attemptId ?? null, scanLootProfile: attempt?.scanLootProfile ?? null,
+      receipt: attempt ? { signal, sequence: String(sequence + 1n), attemptSlot: attempt.slot } : null,
     };
     scans.push(recovery);
     awards.push(recovery);
@@ -90,7 +95,10 @@ function recordScanTransaction(scans, lifetimes, tx) {
       lifetimeId: lifetime?.lifetimeId ?? event.creationSignature ?? `failed:${fleetAddress}`,
       observedFromSlot: lifetime?.observedFromSlot ?? tx.slot, time: tx.time,
     };
-    if (tx.execution === 'Failed') scans.push({ ...evidence, kind: 'failure' });
+    if (tx.execution === 'Failed') {
+      const detect = tx.events.find(item => item.fleetAddress === fleetAddress && item.action === 'DetectSignal');
+      scans.push({ ...evidence, kind: 'failure', patternId: detect?.parameters?.scanPatternId ?? null });
+    }
     if (byFleet.size === 1 && /^\d+$/.test(tx.feeRaw ?? '') && tx.scanFeeEligible !== false &&
         tx.events.every(item => SCAN_ACTIONS.has(item.action) && item.fleetAddress === fleetAddress)) {
       scans.push({ ...evidence, kind: 'fee', quantity: tx.feeRaw });

@@ -27,9 +27,9 @@ function decodeObservation(account, profile) {
     fleet: value.fleet, sequence: String(value.sequence), attemptSlot: String(value.commitSlot),
     status: value.status === RECOVERED ? 'recovered' : 'no-contact', patternId: value.scanPatternId,
     xpRequestedNano: String(value.rewardXp), xpAwarded: String(value.xpAwarded),
+    ...(value.regionId > 0 ? { regionId: value.regionId } : {}),
     ...(value.status === RECOVERED ? {
       cargoId: value.cargoId, quantity: String(value.acceptedQuantity), rarity: sage.ScanRarity[value.rarity] ?? null,
-      ...(value.regionId > 0 ? { regionId: value.regionId } : {}),
     } : {}),
   };
 }
@@ -50,7 +50,10 @@ export function attachScanXp(awards, observations) {
     const observation = award.receipt && observations.get(scanReceiptWitness(award.receipt.signal, award.receipt));
     const verified = observation && observation.status === award.status && observation.fleet === award.fleetAddress &&
       observation.slot >= award.slot && /^\d+$/.test(observation.xpRequestedNano ?? '') && /^\d+$/.test(observation.xpAwarded ?? '');
-    return { ...award, xpRequestedNano: verified ? observation.xpRequestedNano : null, xpAwarded: verified ? observation.xpAwarded : null };
+    return {
+      ...award, xpRequestedNano: verified ? observation.xpRequestedNano : null, xpAwarded: verified ? observation.xpAwarded : null,
+      ...(verified && observation.regionId != null ? { regionId: observation.regionId } : {}),
+    };
   });
 }
 

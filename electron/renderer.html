@@ -143,8 +143,14 @@
         <section class="section-view active" data-section-panel="production">
           <div class="production-panel active" data-production-panel="scanning">
             <div class="activity-filter-bar c4-scanning-filters">
+              <select id="scanning-region-filter" aria-label="Filter scanning by region" hidden>
+                <option value="">All regions</option>
+              </select>
               <select id="scanning-fleet-filter" aria-label="Filter scanning by fleet">
                 <option value="">All Fleets</option>
+              </select>
+              <select id="c4-scan-pattern-filter" aria-label="Filter scanning by pattern" hidden>
+                <option value="">All patterns</option>
               </select>
               <select id="scanning-period" aria-label="Scanning date range" hidden>
                 <option value="launch" selected>Since PTR 3.2 launch</option>
@@ -201,17 +207,18 @@
                 <section id="c4-scan-patterns" class="resource-card" hidden>
                   <div class="resource-card-header"><h3 class="resource-card-title">Scan Patterns</h3></div>
                   <table class="c4-scan-table">
-                    <thead><tr><th>Pattern</th><th>Attempts</th><th>Share</th></tr></thead>
+                    <thead><tr><th>Pattern</th><th>Attempts</th><th>Share</th><th>XP / attempt</th><th>Rare+ / 100 attempts</th></tr></thead>
                     <tbody id="c4-scan-pattern-rows"></tbody>
                   </table>
+                  <small class="activity-filter-note">Rates use verified rewards linked to attempts in this period.</small>
                 </section>
                 <section id="c4-scan-loot-chart" class="resource-card" hidden>
                   <div class="resource-card-header">
                     <h3 class="resource-card-title">Loot Drops per Day</h3>
                     <span id="c4-scan-drop-coverage" class="activity-filter-note"></span>
                   </div>
-                  <select class="c4-scan-pattern-filter" id="c4-scan-pattern-filter" aria-label="Loot and XP pattern">
-                    <option value="">All patterns</option>
+                  <select id="c4-scan-rarity-filter" aria-label="Filter loot by rarity">
+                    <option value="">All rarities</option>
                   </select>
                   <div id="c4-scan-drop-bars" class="resource-chart-bars" aria-label="Daily verified loot drops by rarity"></div>
                   <table class="c4-scan-table">

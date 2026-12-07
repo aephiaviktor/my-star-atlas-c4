@@ -262,21 +262,24 @@ if (!app.requestSingleInstanceLock()) {
         const activity = await ptr.readScanningActivity(profile, {
           force: options.force === true, backfill: options.backfill === true,
         });
-        let receipts, resources, xpAwards, patternNames;
+        let receipts, resources, xpAwards, patternNames, scanRegions;
         if (includeLoot) {
           receipts = await ptr.readScanReceipts(profile, activity.scans, activity.awards);
           if (!forProduction) xpAwards = ptr.readScanXp(profile, activity.awards);
-          const hasPatterns = !forProduction && activity.scans.some(scan => scan.patternId != null);
-          if (receipts.size || hasPatterns) {
+          const hasPatterns = !forProduction && (activity.scans.some(scan => scan.patternId != null) || receipts.size > 0);
+          const loadRegions = !forProduction && activity.scans.length > 0;
+          if (receipts.size || hasPatterns || loadRegions) {
             const references = await getReferenceData().catch(() => null);
-            [resources, patternNames] = await Promise.all([
+            [resources, patternNames, scanRegions] = await Promise.all([
               receipts.size ? references?.loadResources() : undefined,
               hasPatterns ? references?.loadScanPatterns() : undefined,
+              loadRegions ? references?.loadScanRegions().catch(() => undefined) : undefined,
             ]);
           }
         }
         const now = Date.now();
-        const report = scanningReport({ ...activity, receipts, resources, xpAwards, patternNames }, options.fleetFilter, now, options.period);
+        const report = scanningReport({ ...activity, ...scanRegions, receipts, resources, xpAwards, patternNames },
+          options.fleetFilter, now, options.period, options);
         const coverage = [...activity.scanSync.states.values()];
         const incomplete = coverage.some(state => state.newerBefore ||
           (!state.launchHistory && (state.oldestAt == null || state.oldestAt > report.cutoff)));

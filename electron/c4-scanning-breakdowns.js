@@ -1,5 +1,10 @@
 const RARITIES = ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary', 'Anomalous', 'Unknown'];
+const RARE_OR_BETTER = new Set(['Rare', 'Epic', 'Legendary', 'Anomalous']);
 const NANO_PER_XP = 1_000_000_000n;
+
+const scanRarity = value => RARITIES.includes(value) ? value : 'Unknown';
+const scanPatternLabel = (value, names) =>
+  value === '' ? 'All patterns' : value === 'unknown' ? 'Unknown pattern' : names[value] ?? `Pattern ${value}`;
 
 function requestedXp(nanoXp) {
   const fraction = String(nanoXp % NANO_PER_XP).padStart(9, '0').replace(/0+$/, '');
@@ -8,11 +13,14 @@ function requestedXp(nanoXp) {
 
 function buildScanBreakdowns({ events, xpAwards, days, receipts, resources, patternNames }) {
   const groups = new Map();
+  const attemptIds = new Set(events.filter(({ event }) => event.kind === 'attempt' && event.attemptId)
+    .map(({ event }) => event.attemptId));
 
   function group(key) {
     if (!groups.has(key)) groups.set(key, {
       attempts: 0, recoveries: 0, verifiedReceipts: 0,
       drops: new Map(), lootDays: new Map(), xpDays: new Map(),
+      linkedXp: 0n, linkedXpReceipts: 0, knownLinkedDrops: 0, rareLinkedDrops: 0,
     });
     return groups.get(key);
   }
@@ -32,8 +40,12 @@ function buildScanBreakdowns({ events, xpAwards, days, receipts, resources, patt
       current.verifiedReceipts += 1;
       const quantity = BigInt(receipt.quantity);
       if (quantity <= 0n) continue;
-      const rarity = RARITIES.includes(receipt.rarity) ? receipt.rarity : 'Unknown';
+      const rarity = scanRarity(receipt.rarity);
       current.drops.set(rarity, (current.drops.get(rarity) ?? 0) + 1);
+      if (attemptIds.has(event.attemptId) && rarity !== 'Unknown') {
+        current.knownLinkedDrops += 1;
+        if (RARE_OR_BETTER.has(rarity)) current.rareLinkedDrops += 1;
+      }
       const isoDate = new Date(day).toISOString().slice(0, 10);
       if (!current.lootDays.has(isoDate)) current.lootDays.set(isoDate, new Map());
       const daily = current.lootDays.get(isoDate);
@@ -54,6 +66,10 @@ function buildScanBreakdowns({ events, xpAwards, days, receipts, resources, patt
         daily.requested += BigInt(award.xpRequestedNano);
         daily.awarded += BigInt(award.xpAwarded);
         daily.verified += 1;
+        if (attemptIds.has(award.attemptId)) {
+          current.linkedXp += BigInt(award.xpAwarded);
+          current.linkedXpReceipts += 1;
+        }
       }
     }
   }
@@ -85,11 +101,13 @@ function buildScanBreakdowns({ events, xpAwards, days, receipts, resources, patt
       };
     });
     return {
-      value, label: value === '' ? 'All patterns' : value === 'unknown' ? 'Unknown pattern' : patternNames[value] ?? `Pattern ${value}`,
+      value, label: scanPatternLabel(value, patternNames),
       attempts, attemptShare: all.attempts ? attempts / all.attempts : null, recoveries, verifiedReceipts, rarities, rows,
       requested: requestedXp(requested), awarded: String(awarded), verified, unverified,
+      xpPerAttempt: attempts && current.linkedXpReceipts ? Number(current.linkedXp) / attempts : null,
+      rareDropsPer100Attempts: attempts && current.knownLinkedDrops ? current.rareLinkedDrops * 100 / attempts : null,
     };
   });
 }
 
-module.exports = { buildScanBreakdowns };
+module.exports = { buildScanBreakdowns, scanRarity, scanPatternLabel };

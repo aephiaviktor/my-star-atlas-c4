@@ -1,4 +1,4 @@
-import { createSageContext, readMeta, ZINK_PTR_GAME_ADDRESS } from '@aephia/atlas-kit/client';
+import { createSageContext, readMeta, ZINK_PTR_GAME_ADDRESS, ZINK_PTR_PROGRAM_ADDRESSES } from '@aephia/atlas-kit/client';
 import { preloadDefinitions } from '@aephia/atlas-kit';
 import { listCargoDefinitions } from '@aephia/atlas-kit/cargo';
 import { getClaimStakesByProfile, listClaimStakeBuildingDefinitions, listClaimStakeDefinitions } from '@aephia/atlas-kit/claim-stakes';
@@ -7,7 +7,7 @@ import { getTerritoryRegions } from '@aephia/atlas-kit/factions';
 import { getCareerXpBudgetForProfile } from '@aephia/atlas-kit/identity';
 import { getStarSystem, getCelestialBody } from '@aephia/atlas-kit/world';
 import { getScanPatterns } from '@aephia/atlas-kit/scanning';
-import { address, createSolanaRpc } from '@solana/kit';
+import { address, createSolanaRpc, getAddressEncoder, getProgramDerivedAddress, getU16Encoder } from '@solana/kit';
 
 const UNKNOWN_REGION = 'unresolved';
 const OPTIONS = { commitment: 'finalized' };
@@ -47,7 +47,7 @@ export function createMiningReferenceData() {
   const bodies = new Map();
   const recipes = new Map();
   const careerBudgets = new Map();
-  let cargo, scanPatterns, regionLabels;
+  let cargo, scanPatterns, regionLabels, scanRegions;
 
   function memo(map, key, load) {
     if (!map.has(key)) {
@@ -102,6 +102,23 @@ export function createMiningReferenceData() {
   return {
     loadResources,
     loadRegionLabels,
+    async loadScanRegions() {
+      const regionLabels = await loadRegionLabels();
+      if (!regionLabels.size) return { regionLabels, regionByLootProfile: new Map() };
+      const game = getAddressEncoder().encode(ZINK_PTR_GAME_ADDRESS);
+      const encodeRegion = getU16Encoder();
+      scanRegions ??= Promise.all([...regionLabels.keys()].map(async id => {
+        const [key] = await getProgramDerivedAddress({
+          programAddress: ZINK_PTR_PROGRAM_ADDRESSES.sage,
+          seeds: ['ScanLootProfile', game, encodeRegion.encode(Number(id))],
+        });
+        return [key, Number(id)];
+      })).then(entries => new Map(entries)).catch(error => {
+        scanRegions = undefined;
+        throw error;
+      });
+      return { regionLabels, regionByLootProfile: await scanRegions };
+    },
     async loadClaimStakeBuildingCatalog() {
       const loaded = await preloadDefinitions(context, ['buildings']);
       const section = readMeta(loaded)?.sections.find(section => section.section === 'buildings');

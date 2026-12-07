@@ -237,10 +237,12 @@ const sduDaysActiveValue = document.querySelector('#sdu-days-active-value');
 const sduDaysActiveNote = document.querySelector('#sdu-days-active-note');
 const sduChartTotal = document.querySelector('#sdu-chart-total');
 const sduChartBars = document.querySelector('#sdu-chart-bars');
+const scanningRegionFilter = document.querySelector('#scanning-region-filter');
 const scanningFleetFilter = document.querySelector('#scanning-fleet-filter');
 const scanningFleetNote = document.querySelector('#scanning-fleet-note');
 const scanningPeriod = document.querySelector('#scanning-period');
 const scanPatternFilter = document.querySelector('#c4-scan-pattern-filter');
+const scanRarityFilter = document.querySelector('#c4-scan-rarity-filter');
 const scanLootSortButtons = document.querySelectorAll('[data-c4-loot-sort]');
 let scanLootSort = { column: 'name', ascending: true };
 const miningTotalValue = document.querySelector('#mining-total-value');
@@ -322,6 +324,8 @@ const consUpgradingChartGrid = document.querySelector('#consumption-upgrading-ch
 const consScanningStarbaseFilter = document.querySelector('#consumption-scanning-starbase-filter');
 const consScanningPeriod = document.querySelector('#consumption-scanning-period');
 if (api.ptrTransactions) {
+  scanningRegionFilter.hidden = false;
+  scanPatternFilter.hidden = false;
   scanningPeriod.hidden = false;
   document.querySelector('#consumption-scanning-period-control').style.removeProperty('display');
   document.querySelector('#consumption-scanning-starbase-control').style.display = 'none';
@@ -1551,6 +1555,9 @@ function setCachedFilterResult(faction, section, value, ...filters) {
 
 function resetFactionFilterState() {
   selectedScanningFleet = '';
+  resetSelectWithAllOption(scanningRegionFilter, 'All regions');
+  resetSelectWithAllOption(scanPatternFilter, 'All patterns');
+  resetSelectWithAllOption(scanRarityFilter, 'All rarities');
   selectedMiningFleet = '';
   selectedMiningStarbase = '';
   selectedCraftingStarbase = '';
@@ -2253,7 +2260,7 @@ function updateSelectOptions(select, options, selectedValue, allLabel) {
     const option = document.createElement('option');
     option.value = item.value;
     option.textContent = item.label || item.value;
-    option.title = `${item.label || item.value}: ${formatWholeNumber(item.total)} over 30 days`;
+    if (item.total != null) option.title = `${item.label || item.value}: ${formatWholeNumber(item.total)} over 30 days`;
     select.appendChild(option);
   }
 
@@ -2276,6 +2283,10 @@ function renderSduEmpty(message) {
   setText(sduChartTotal, '--');
   if (!String(message).startsWith('Loading')) {
     resetActivityFleetFilter(scanningFleetFilter, scanningFleetNote, message);
+    if (api.ptrTransactions) {
+      resetSelectWithAllOption(scanningRegionFilter, 'All regions');
+      resetSelectWithAllOption(scanPatternFilter, 'All patterns');
+    }
   }
   sduChartBars.textContent = '';
   const empty = document.createElement('div');
@@ -2309,6 +2320,14 @@ function renderSduChart(result) {
     renderSduEmpty('C4 data unavailable');
     return;
   }
+  if (result.scanActivity) {
+    updateSelectOptions(scanningRegionFilter, result.regions, result.selectedRegion, 'All regions');
+    selectedScanningFleet = updateSelectOptions(scanningFleetFilter,
+      result.fleets?.map(({ value, label }) => ({ value, label })), result.selectedFleet, 'All Fleets');
+    updateSelectOptions(scanPatternFilter, result.patterns, result.selectedPattern, 'All patterns');
+    renderC4ScanActivity(result);
+    return;
+  }
   setCachedFactionResult(normalizeFaction(latestSettings?.faction), 'sdu', result);
   setCachedFilterResult(normalizeFaction(latestSettings?.faction), 'sdu', result, selectedScanningFleet);
 
@@ -2318,11 +2337,6 @@ function renderSduChart(result) {
     result.fleets,
     result.selectedFleet || selectedScanningFleet
   );
-
-  if (result.scanActivity) {
-    renderC4ScanActivity(result);
-    return;
-  }
 
   const days = Array.isArray(result.days) ? result.days : [];
   if (!days.length) {
@@ -2391,7 +2405,7 @@ const scanRarityColors = {
 
 function renderScanStatRows(tbody, rows) {
   const percent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 });
-  tbody.replaceChildren(...rows.map(({ label, count, share, color }) => {
+  tbody.replaceChildren(...rows.map(({ label, count, share, color, rates }) => {
     const row = document.createElement('tr');
     const title = document.createElement('td');
     if (color) {
@@ -2406,6 +2420,11 @@ function renderScanStatRows(tbody, rows) {
     const percentage = document.createElement('td');
     percentage.textContent = share == null ? '—' : percent.format(share);
     row.append(title, quantity, percentage);
+    for (const rate of rates ?? []) {
+      const cell = document.createElement('td');
+      cell.textContent = rate == null ? '—' : formatDecimal(rate);
+      row.append(cell);
+    }
     return row;
   }));
 }
@@ -2427,43 +2446,16 @@ function renderScanBreakdowns(result) {
   const groups = result.breakdowns;
   if (!groups?.length) return;
   for (const id of ['loot-chart', 'patterns', 'xp']) document.querySelector(`#c4-scan-${id}`).hidden = false;
-  const selected = groups.find(group => group.value === scanPatternFilter.value) ?? groups[0];
-  scanPatternFilter.replaceChildren(...groups.map(({ value, label }) => {
-    const option = document.createElement('option');
-    option.value = value;
-    option.textContent = label;
-    return option;
-  }));
-  scanPatternFilter.value = selected.value;
-  scanPatternFilter.disabled = groups.length < 2;
+  const [selected] = groups;
 
   const patternRows = groups.filter(group => group.value && group.attempts).sort((a, b) => b.attempts - a.attempts);
   renderScanStatRows(document.querySelector('#c4-scan-pattern-rows'), patternRows.map(group => ({
     label: group.label, count: group.attempts, share: group.attemptShare,
+    rates: [group.xpPerAttempt, group.rareDropsPer100Attempts],
   })));
-  renderScanStatRows(document.querySelector('#c4-scan-rarity-rows'), selected.rarities.map(row => ({
-    ...row, color: scanRarityColors[row.label],
-  })));
-  setText(document.querySelector('#c4-scan-drop-coverage'), `${formatWholeNumber(selected.verifiedReceipts)} of ${formatWholeNumber(selected.recoveries)} recovery receipts verified`);
-
-  const loot = document.querySelector('#c4-scan-drop-bars');
-  const maxDrops = Math.max(0, ...selected.rows.map(day => day.stacks.reduce((sum, stack) => sum + stack.count, 0)));
-  resetScanBarChart(loot, selected.rows.length, maxDrops || null, 'No verified loot drops for this selection yet.');
-  if (maxDrops) for (const { label, stacks } of selected.rows) {
-    const day = document.createElement('div');
-    day.className = 'resource-chart-bar';
-    for (const { rarity, count, items } of stacks) {
-      const bar = document.createElement('span');
-      bar.className = 'resource-chart-fill';
-      bar.style.setProperty('--scan-color', scanRarityColors[rarity]);
-      bar.style.height = `${count / maxDrops * 100}%`;
-      bar.title = `${label} · ${rarity} · ${formatWholeNumber(count)} drops\n` +
-        items.map(item => `${item.label} · ${BigInt(item.quantity).toLocaleString()}`).join('\n');
-      bar.setAttribute('aria-label', bar.title);
-      day.append(bar);
-    }
-    loot.append(day);
-  }
+  updateSelectOptions(scanRarityFilter, selected.rarities.map(({ label }) => ({ label, value: label })),
+    scanRarityFilter.value, 'All rarities');
+  renderScanLootCharts(result);
 
   const xpChart = document.querySelector('#c4-scan-xp-bars');
   const awarded = BigInt(selected.awarded).toLocaleString();
@@ -2500,7 +2492,42 @@ function renderScanBreakdowns(result) {
   }
 }
 
-function renderScanLootRows({ loot, recoveries, verifiedReceipts }) {
+function renderScanLootCharts(result) {
+  const [group] = result.breakdowns;
+  const rarity = scanRarityFilter.value;
+  const rarities = rarity ? group.rarities.filter(row => row.label === rarity) : group.rarities;
+  renderScanStatRows(document.querySelector('#c4-scan-rarity-rows'), rarities.map(row => ({
+    ...row, color: scanRarityColors[row.label],
+  })));
+  setText(document.querySelector('#c4-scan-drop-coverage'), `${formatWholeNumber(group.verifiedReceipts)} of ${formatWholeNumber(group.recoveries)} recovery receipts verified`);
+
+  const rows = group.rows.map(day => ({
+    ...day, stacks: rarity ? day.stacks.filter(stack => stack.rarity === rarity) : day.stacks,
+  }));
+  const loot = document.querySelector('#c4-scan-drop-bars');
+  const maxDrops = Math.max(0, ...rows.map(day => day.stacks.reduce((sum, stack) => sum + stack.count, 0)));
+  resetScanBarChart(loot, rows.length, maxDrops || null, 'No verified loot drops for this selection yet.');
+  if (maxDrops) for (const { label, stacks } of rows) {
+    const day = document.createElement('div');
+    day.className = 'resource-chart-bar';
+    for (const { rarity, count, items } of stacks) {
+      const bar = document.createElement('span');
+      bar.className = 'resource-chart-fill';
+      bar.style.setProperty('--scan-color', scanRarityColors[rarity]);
+      bar.style.height = `${count / maxDrops * 100}%`;
+      bar.title = `${label} · ${rarity} · ${formatWholeNumber(count)} drops\n` +
+        items.map(item => `${item.label} · ${BigInt(item.quantity).toLocaleString()}`).join('\n');
+      bar.setAttribute('aria-label', bar.title);
+      day.append(bar);
+    }
+    loot.append(day);
+  }
+  renderScanLootRows(result);
+}
+
+function renderScanLootRows({ loot, lootByRarity, recoveries, verifiedReceipts }) {
+  const rarity = scanRarityFilter.value;
+  if (rarity) loot = lootByRarity?.[rarity] ?? [];
   for (const button of scanLootSortButtons) {
     const header = button.closest('th');
     if (button.dataset.c4LootSort === scanLootSort.column) {
@@ -2516,7 +2543,8 @@ function renderScanLootRows({ loot, recoveries, verifiedReceipts }) {
     const empty = document.createElement('td');
     empty.colSpan = 2;
     empty.className = 'chart-empty';
-    empty.textContent = recoveries > verifiedReceipts ? 'No receipts were captured before these recoveries were cleared.'
+    empty.textContent = rarity ? 'No verified loot for this rarity.' :
+      recoveries > verifiedReceipts ? 'No receipts were captured before these recoveries were cleared.'
       : recoveries ? 'Verified receipts contain no received loot.' : 'No recoveries in the selected period.';
     row.append(empty);
     items.replaceChildren(row);
@@ -2570,7 +2598,6 @@ function renderC4ScanActivity(result) {
   setText(document.querySelector('#c4-scan-loot-coverage'), `${verifiedReceipts} of ${recoveries} recovery receipts verified`);
   setText(document.querySelector('#c4-scan-loot-capture'), result.lootCapture === 'watching'
     ? 'Capturing finalized recovery receipts while the app is open.' : 'Connecting to the live recovery receipt stream…');
-  renderScanLootRows(result);
   if (!total) {
     const empty = document.createElement('div');
     empty.className = 'chart-empty';
@@ -5420,15 +5447,19 @@ async function refreshDailySdu({ force = false, backfill = false, quiet = false 
       renderSduEmpty('Configure a C4 player profile in Settings');
       return;
     }
-    const context = getRefreshContext({ fleetFilter: selectedScanningFleet, period: scanningPeriod.value });
+    const scanFilters = () => ({
+      regionFilter: scanningRegionFilter.value, fleetFilter: selectedScanningFleet,
+      patternFilter: scanPatternFilter.value, period: scanningPeriod.value,
+    });
+    const context = getRefreshContext(scanFilters());
     const request = requestGuard.begin('scanning:daily', context);
     const isVisible = () => currentSection === 'production' && currentSubtab === 'scanning'
       && getActivePlayerProfile() === context.playerProfile;
     const isCurrent = () => isVisible()
-      && requestGuard.isCurrent(request, getRefreshContext({ fleetFilter: selectedScanningFleet, period: scanningPeriod.value }));
+      && requestGuard.isCurrent(request, getRefreshContext(scanFilters()));
     if (!quiet) setText(scanningFleetNote, 'Loading on-chain scan history…');
     try {
-      const result = await api.getDailySdu({ faction: context.faction, fleetFilter: context.fleetFilter, force, backfill, period: context.period });
+      const result = await api.getDailySdu({ ...context, force, backfill });
       if (!isCurrent()) return;
       if (result?.ok) {
         renderSduChart(result);
@@ -11028,8 +11059,10 @@ scanningFleetFilter.addEventListener('change', () => {
   if (selectCachedSduFleet(latestSduResult, selectedScanningFleet)) return;
   refreshDailySdu();
 });
-scanPatternFilter.addEventListener('change', () => {
-  if (latestSduResult?.scanActivity) renderScanBreakdowns(latestSduResult);
+scanningRegionFilter.addEventListener('change', () => refreshDailySdu());
+scanPatternFilter.addEventListener('change', () => refreshDailySdu());
+scanRarityFilter.addEventListener('change', () => {
+  if (latestSduResult?.scanActivity) renderScanLootCharts(latestSduResult);
 });
 
 for (const button of scanLootSortButtons) {
