@@ -81,6 +81,27 @@ test('mining history retains unloads since PTR launch and charts the selected UT
   assert.deepEqual(all.days[0], { label: '2026-11-21 UTC', value: '7' });
 });
 
+test('Claim Stake charts total recorded extraction and leave unmeasured days blank', () => {
+  const geography = {
+    regions: [{ id: '1' }],
+    systems: [{ id: 'system', region: '1' }],
+    planets: [{ id: 'planet', system: 'system' }],
+  };
+  const fields = { resource: '326', resourceName: 'Hydrogen', system: 'system', planet: 'planet' };
+  const entries = [
+    { ...fields, time: '2026-12-05T05:30:00Z', quantity: '9007199254740993' },
+    { ...fields, time: '2026-12-07T08:01:54Z', quantity: '1221' },
+  ];
+  const period = miningPeriod('2026-12-07T17:00:00Z', '7');
+  const [hydrogen] = dailyMiningMaterials(entries, geography, {}, period, { partialCoverage: true });
+  assert.equal(hydrogen.total, '9007199254742214');
+  assert.deepEqual(hydrogen.days.slice(-3), [
+    { label: '2026-12-05 UTC', value: '9007199254740993', incomplete: true },
+    { label: '2026-12-06 UTC', value: null, incomplete: true },
+    { label: '2026-12-07 UTC', value: '1221', incomplete: true },
+  ]);
+});
+
 test('Claim Stake deliveries require unload evidence and exclude other possible cargo sources', async () => {
   const pickupAt = '2026-12-05T23:59:30Z';
   const unloadedAt = '2026-12-06T00:01:00Z';

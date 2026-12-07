@@ -32,7 +32,6 @@ export function decodeStakeObservation(value, slot, profile) {
     built: stake.state.__kind === 'Active' && stake.constructionRemaining === 0n,
     buildings: [...stake.buildings].filter(([, quantity]) => quantity > 0).sort((a, b) => a[0] - b[0]),
     balances: Object.fromEntries([...production.cargoPod.amounts].map(([id, quantity]) => [id, String(quantity)])),
-    netRates: Object.fromEntries([...production.netResourceProduction].map(([id, rate]) => [id, String(rate.raw)])),
     fullBalances: true,
   };
 }
@@ -46,22 +45,18 @@ export function processingInterval(before, after) {
       before.systemSequence !== after.systemSequence || before.catalog !== after.catalog ||
       JSON.stringify(before.buildings) !== JSON.stringify(after.buildings)) return null;
   const increases = [];
-  for (const [id, amount] of Object.entries(after.balances)) {
-    // Older snapshots only observed processing assets.
+  const decreases = [];
+  const ids = new Set([...Object.keys(before.balances ?? {}), ...Object.keys(after.balances)]);
+  if (before.fuel !== undefined) ids.add(String(fuel));
+  for (const id of ids) {
+    // An absent resource is zero only when the snapshot included the full inventory.
     const previous = before.balances?.[id] ?? (id === String(fuel) ? before.fuel : undefined)
       ?? (before.fullBalances ? '0' : undefined);
-    if (previous === undefined) continue;
-    const quantity = BigInt(amount) - BigInt(previous);
-    if (quantity > 0n) increases.push([Number(id), String(quantity)]);
-  }
-  const decreases = [];
-  for (const [id, rate] of Object.entries(after.netRates ?? {})) {
-    if (BigInt(rate) >= 0n || before.netRates?.[id] !== rate) continue;
-    const previous = before.balances?.[id];
     const current = after.balances[id] ?? (after.fullBalances ? '0' : undefined);
     if (previous === undefined || current === undefined) continue;
-    const consumed = BigInt(previous) - BigInt(current);
-    if (consumed > 0n) decreases.push([Number(id), String(consumed)]);
+    const quantity = BigInt(current) - BigInt(previous);
+    if (quantity > 0n) increases.push([Number(id), String(quantity)]);
+    if (quantity < 0n) decreases.push([Number(id), String(-quantity)]);
   }
   return increases.length || decreases.length ? { after, previousSlot: before.slot, increases, decreases } : null;
 }
@@ -86,30 +81,9 @@ export function claimStakeOutputSources(buildings, definitions) {
     if (!processed.has(id) && !otherSources.has(id)) sources.set(id, 'extraction');
   }
   for (const id of processed) {
-    if (processingAssets.has(id) && !extracted.has(id) && !otherSources.has(id)) sources.set(id, 'processing');
+    if (!extracted.has(id) && !otherSources.has(id)) sources.set(id, 'processing');
   }
   return sources;
-}
-
-export function backfillClaimStakeExtraction(observedRows, deliveries, definitions) {
-  // Only use materials unique to extraction across the building catalog.
-  const sources = claimStakeOutputSources([...definitions.keys()].map(id => [id]), definitions);
-  const firstObservedDay = new Map();
-  for (const row of observedRows) {
-    if (row.source !== 'extraction') continue;
-    const key = JSON.stringify([row.stake, String(row.cargoId)]);
-    const day = row.time.slice(0, 10);
-    if (!firstObservedDay.has(key) || day < firstObservedDay.get(key)) firstObservedDay.set(key, day);
-  }
-  return deliveries.flatMap(delivery => {
-    const { claimStake: stake, resource, resourceName: name, netQuantity, time, planet, system } = delivery;
-    if (BigInt(netQuantity) <= 0n || sources.get(Number(resource)) !== 'extraction') return [];
-    const cutover = firstObservedDay.get(JSON.stringify([stake, String(resource)]));
-    // A later unload can include extraction already counted in the balance history.
-    if (cutover && time.slice(0, 10) >= cutover) return [];
-    return [{ time, stake, cargoId: String(resource), name, quantity: netQuantity, planet, system,
-      source: 'extraction', basis: 'historical-deliveries' }];
-  });
 }
 
 function claimStakeProcessingInputs(buildings, definitions) {
@@ -142,19 +116,12 @@ async function verifyProcessingTick(rpc, decodeEvidence, { after, previousSlot }
     if (signatures[0]?.slot > after.slot) return null;
     throw Error('Claim Stake transaction is not indexed yet');
   }
-  const replies = await rpc.transactions(changes.map(row => row.signature));
-  const ticks = [];
-  for (const [index, change] of changes.entries()) {
-    const { decoded } = await decodeEvidence(change, replies[index]);
-    const tick = processingTransaction(change, decoded, after);
-    if (!tick) return null;
-    ticks.push(tick);
-  }
-  // The balance change has no per-transaction split. Keep it only when the
-  // entire interval can be attributed to one UTC day and location.
-  const [latest] = ticks;
-  const day = latest.time.slice(0, 10);
-  return ticks.every(tick => tick.time.slice(0, 10) === day && tick.system === latest.system) ? latest : null;
+  // Several writes between snapshots can hide gains and losses of the same asset.
+  if (changes.length !== 1) return null;
+  const [change] = changes;
+  const [reply] = await rpc.transactions([change.signature]);
+  const { decoded } = await decodeEvidence(change, reply);
+  return processingTransaction(change, decoded, after);
 }
 
 function processingTransaction(change, decoded, after) {
@@ -175,18 +142,20 @@ function processingTransaction(change, decoded, after) {
 export async function verifyProcessingInterval(rpc, decodeEvidence, interval, { sequence, definitions }) {
   const hasCatalog = interval.after.catalog === sequence;
   const exclusiveOutputs = hasCatalog ? claimStakeOutputSources(interval.after.buildings, definitions) : new Map();
-  const increases = (interval.increases ?? [[fuel, interval.quantity]]).filter(([id]) => exclusiveOutputs.has(id));
+  const legacyIncrease = interval.quantity == null ? [] : [[fuel, interval.quantity]];
+  const increases = (interval.increases ?? legacyIncrease).filter(([id]) => exclusiveOutputs.has(id));
   const decreases = interval.decreases ?? [];
   if (!increases.length && !decreases.length) return [];
   const tick = await verifyProcessingTick(rpc, decodeEvidence, interval);
   if (!tick) return [];
   const outputs = increases.map(([id, quantity]) => {
     const source = exclusiveOutputs.get(id);
+    const recipe = source === 'processing' ? processingAssets.get(id) ?? { recipe: `claim-stake-cargo-${id}` } : null;
     return {
       ...tick,
       // Keep existing processing IDs to deduplicate older Fuel, Food and Ammunition rows.
       id: source === 'extraction' ? `${tick.id}:extraction:${id}` : id === fuel ? tick.id : `${tick.id}:${id}`,
-      source, cargoId: String(id), ...(source === 'processing' && processingAssets.get(id)), quantity,
+      source, cargoId: String(id), ...recipe, quantity,
     };
   });
   if (!decreases.length) return outputs;

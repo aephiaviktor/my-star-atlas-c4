@@ -77,7 +77,7 @@ window.enableC4CraftingUI = () => {
       else if (gaps.size && hasCrafting) notes.push('Base output is missing for some jobs.');
     }
     if (processing || !selectedSource) {
-      notes.push('Claim Stake processing covers Fuel, Food, and Ammunition');
+      notes.push('Claim Stake processing uses verified net inventory increases');
       const firstRecorded = sourceOutputs.reduce((first, row) =>
         row.source === 'processing' && (!first || row.time < first) ? row.time : first, null);
       notes.push(!firstRecorded ? 'Partial Claim Stake history' :
@@ -90,7 +90,7 @@ window.enableC4CraftingUI = () => {
     }
     craftingFilterNote.textContent = notes.join(' · ');
     craftingFilterNote.title = error ?? (processing
-      ? processingReport?.warning ?? 'Net output is measured from finalized balance changes. Earlier balances, unobserved periods and intervals with cargo transfers can leave gaps.'
+      ? processingReport?.warning ?? 'Net output is measured from finalized balance changes. Missing observations or multiple writes between snapshots can leave gaps.'
       : result?.warning ?? result?.baselineWarning ??
         'Base recipe output excludes efficiency modifiers. Values are grouped by the UTC day each job was finalized.');
 

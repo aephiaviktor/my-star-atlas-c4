@@ -5416,6 +5416,7 @@ async function refreshDailyMining({ force = false } = {}) {
     if (!result?.ok) throw Error(result?.error || 'C4 data unavailable');
     renderMiningCharts(result.historyUnavailable && cached && !cached.historyUnavailable
       ? { ...cached, claimStakes: result.claimStakes?.ok ? result.claimStakes : cached.claimStakes,
+        stakeExtraction: result.stakeExtraction ?? cached.stakeExtraction,
         warning: `${result.warning} Showing the last loaded fleet report.` }
       : result);
   } catch (error) {

@@ -44,7 +44,7 @@
    });
    return {...card,segments,dailyAverage:segments.reduce((n,s)=>n+s.dailyAverage,0)};}).filter(c=>c.segments.length);
  }
- function dailyMiningMaterials(entries, geo, filter, { start, end }) {
+ function dailyMiningMaterials(entries, geo, filter, { start, end }, { partialCoverage = false } = {}) {
   const active=activeGeography(entries,geo);
   const systems=active.systems.filter(s=>!filter.region||s.region===filter.region);
   const dates = [];
@@ -61,7 +61,15 @@
    const r=resources.get(e.resource)||{resource:e.resourceName,total:0n,byDay:new Map()};
    r.total+=BigInt(e.quantity);r.byDay.set(day,(r.byDay.get(day)||0n)+BigInt(e.quantity));resources.set(e.resource,r);
   }
-  return [...resources.values()].map(r=>({resource:r.resource,total:r.total.toString(),days:dates.map(date=>({label:date+' UTC',value:(r.byDay.get(date)||0n).toString()}))}));
+  return [...resources.values()].map(r => ({
+   resource: r.resource,
+   total: r.total.toString(),
+   days: dates.map(date => ({
+    label: date + ' UTC',
+    value: r.byDay.get(date)?.toString() ?? (partialCoverage ? null : '0'),
+    ...(partialCoverage ? { incomplete: true } : {}),
+   })),
+  }));
  }
  const charts = { groupMining, activeGeography, dailyMiningMaterials, miningPeriod, periods };
  if(typeof module==='object')module.exports=charts;else root.C4MiningCharts=charts;

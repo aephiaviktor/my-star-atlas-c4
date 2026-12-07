@@ -1,8 +1,8 @@
 (function(root){
- function extractionGeography(geography, stakes) {
-  const regions = new Map(geography.regions.map(row => [row.id, row]));
-  const systems = new Map(geography.systems.map(row => [row.id, row]));
-  const planets = new Map(geography.planets.map(row => [row.id, row]));
+ function extractionGeography(geography, stakes, measured) {
+  const regions = new Map([...geography.regions, ...(measured?.regions ?? [])].map(row => [row.id, row]));
+  const systems = new Map([...geography.systems, ...(measured?.systems ?? [])].map(row => [row.id, row]));
+  const planets = new Map([...geography.planets, ...(measured?.planets ?? [])].map(row => [row.id, row]));
   for (const stake of stakes) {
    const region = stake.region ?? 'unresolved';
    if (!regions.has(region)) regions.set(region, { id: region, label: stake.regionLabel ?? (stake.region == null ? 'Unresolved region' : 'Region ' + stake.region) });
@@ -35,12 +35,12 @@
   return chart;
  }
 
- function appendExtraction(grid, snapshot, stakes, consumption, selected, stake, chartMode) {
+ function appendConsumptionRates(grid, snapshot, stakes, selected, stake, chartMode) {
   const details = document.createElement('details');
   details.className = 'resource-card claim-stake-rates';
   details.open = selected;
   const summary = document.createElement('summary');
-  const ratesLabel = consumption ? 'Consumption Rates' : 'Extraction Rates';
+  const ratesLabel = 'Consumption Rates';
   summary.textContent = stake ? C4ClaimStakeNames.displayName(stake) + ' · ' + ratesLabel : 'Claim Stake ' + ratesLabel;
   const note = document.createElement('p');
   note.className = 'activity-filter-note';
@@ -52,7 +52,7 @@
   const rates = new Map();
   for (const stake of stakes) {
    for (const rate of stake.rates ?? []) {
-    const quantity = consumption ? -rate.unitsPerHour : rate.unitsPerHour;
+    const quantity = -rate.unitsPerHour;
     if (!(quantity > 0)) continue;
     const current = rates.get(rate.resource);
     rates.set(rate.resource, { name: rate.name, total: (current?.total ?? 0) + quantity });
@@ -91,30 +91,41 @@
   }
  }
 
- function appendClaimStakeDeliveries(grid, report, entries, geography, period, selected, stake) {
+ function appendMeasuredExtraction(grid, extraction, entries, geography, period, selected, stake, chartMode) {
   const details = document.createElement('details');
   details.className = 'resource-card claim-stake-rates';
   details.open = selected;
   const summary = document.createElement('summary');
-  summary.textContent = stake ? C4ClaimStakeNames.displayName(stake) + ' · Deliveries' : 'Claim Stake Deliveries';
+  summary.textContent = stake ? C4ClaimStakeNames.displayName(stake) + ' · Extraction' : 'Claim Stake Extraction';
   details.append(summary);
   const note = document.createElement('p');
   note.className = 'activity-filter-note';
-  if (!report.claimStakes?.ok) {
-   note.textContent = 'Claim Stake data unavailable. Select Refresh data to retry.';
-  } else if (!report.historyCheckedAt) {
-   note.textContent = 'Select Refresh data to import Claim Stake deliveries from fleet transactions.';
-  } else if (!entries.length) {
-   note.textContent = 'No starbase unloads could be attributed to this selection in the selected period.';
-  } else {
-   note.textContent = 'Quantities attributed to Claim Stakes at starbase unload, grouped by UTC day.';
-  }
+  note.textContent = `${period.label} · UTC · Measured net increases in Claim Stake inventory. Days without verified measurements are gaps.`;
+  if (extraction?.warning) note.title = extraction.warning;
   details.append(note);
-  if (entries.length) {
+  const materials = root.C4MiningCharts.dailyMiningMaterials(entries, geography, {}, period, { partialCoverage: true });
+  if (!materials.length) {
+   const empty = document.createElement('p');
+   empty.className = 'chart-empty';
+   empty.textContent = extraction?.warning ? 'Claim Stake extraction verification is incomplete.'
+    : extraction?.pending ? 'Verifying Claim Stake inventory changes…' : 'No measured extraction for this selection.';
+   details.append(empty);
+  } else if (chartMode === 'pie') {
+   const slices = materials.map(({ resource: label, total }, index) => ({
+    label, total: BigInt(total), color: root.C4ResourceColors?.[label]?.color || root.getAssetChartColor(label, index),
+   }));
+   details.append(root.createCraftingPieCard({
+    starbase: 'Measured Extraction', unit: 'units', ariaLabel: summary.textContent,
+    total: slices.reduce((sum, slice) => sum + slice.total, 0n), slices,
+   }));
+  } else {
    const charts = document.createElement('div');
    charts.className = 'resource-chart-grid';
-   appendDailyBars(charts, entries, geography, {}, period, 'mining', false);
-   root.C4MiningAccountingUI.appendEvidence(charts, entries);
+   for (const [index, material] of materials.entries()) {
+    charts.append(root.createMiningDailyBarCard({
+     ...material, color: root.C4ResourceColors?.[material.resource]?.color, periodLabel: period.label,
+    }, index));
+   }
    details.append(charts);
   }
   grid.append(details);
@@ -133,8 +144,19 @@
    result={...result,entries,geography:{...result.geography,regions:[...result.geography.regions,{id:unknown,label:'Unattributed'}],systems:[...result.geography.systems,{id:unknown,region:unknown,label:'Unattributed'}],planets:[...result.geography.planets,{id:unknown,system:unknown,label:'Unattributed'}]}};
   }
   const miningGeo = root.C4MiningCharts.activeGeography(result.entries,result.geography);
-  const stakes = (result.claimStakes?.stakes ?? []).map(stake => ({ ...stake, systemId: stake.systemId ?? '__unknown_claim_stake_system__' }));
-  const geo = extractionGeography(miningGeo, stakes);
+  const extraction = result.stakeExtraction;
+  const measured = consumption ? [] : extraction?.rows ?? [];
+  const stakeByKey = new Map((result.claimStakes?.stakes ?? []).map(stake => [
+   stake.key, { ...stake, systemId: stake.systemId ?? '__unknown_claim_stake_system__' },
+  ]));
+  const planetNames = new Map((extraction?.geography?.planets ?? []).map(({ id, label }) => [id, label]));
+  for (const row of measured) {
+   if (!stakeByKey.has(row.stake)) stakeByKey.set(row.stake, {
+    key: row.stake, name: 'Claim Stake', planetId: row.planet, planet: planetNames.get(row.planet), systemId: row.system,
+   });
+  }
+  const stakes = [...stakeByKey.values()];
+  const geo = extractionGeography(miningGeo, stakes, extraction?.geography);
   if(lastIdentity!==(result.identity||JSON.stringify(geo.regions))){state={...state,region:'',system:'',planet:'',source:''};lastIdentity=result.identity||JSON.stringify(geo.regions);}
   const old=document.getElementById(prefix+'-starbase-filter').closest('.activity-filter-row')||document.getElementById(prefix+'-starbase-filter').parentElement.parentElement;old.style.display='none';
   let filters=document.getElementById('c4-'+prefix+'-filters');if(!filters){filters=node('div');filters.id='c4-'+prefix+'-filters';filters.style.cssText='display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:12px 0';old.after(filters);}filters.replaceChildren();
@@ -186,7 +208,6 @@
   filters.append(source);
   const onlyStakes = state.source === 'stakes' || state.source.startsWith('stake:');
   const onlyFleets = state.source === 'fleets' || state.source.startsWith('fleet:');
-  const stakeDeliveries = !consumption && state.chart === 'bar';
   const fleet = state.source.startsWith('fleet:') ? state.source.slice(6) : '';
   const filter = { ...state, fleet };
   const periodSelect = node('select');
@@ -195,7 +216,7 @@
   periodSelect.setAttribute('aria-label', 'History period');
   for (const [value, label] of root.C4MiningCharts.periods) periodSelect.append(new Option(label, value));
   periodSelect.value = state.period;
-  periodSelect.disabled = onlyStakes && !stakeDeliveries;
+  periodSelect.disabled = onlyStakes && consumption;
   periodSelect.title = periodSelect.disabled ? 'Claim Stake rates show the current snapshot.' : 'History period (UTC)';
   periodSelect.onchange = () => { state.period = periodSelect.value; render(result); };
   filters.append(periodSelect);
@@ -223,12 +244,15 @@
   metrics.classList.toggle('mining-fleet-metrics-hidden', onlyStakes);
   if (!onlyFleets) {
    const stake = visibleStakes.find(stake => 'stake:' + stake.key === state.source);
-   if (stakeDeliveries) {
+   if (!consumption) {
     const addresses = new Set((stake ? [stake] : visibleStakes).map(item => item.key));
-    const deliveries = (result.claimStakeDeliveries ?? []).filter(entry => addresses.has(entry.claimStake) && inPeriod(entry));
-    appendClaimStakeDeliveries(grid, result, deliveries, geo, period, onlyStakes, stake);
+    const entries = measured.filter(row => addresses.has(row.stake) && inPeriod(row)
+     && systems.some(system => system.id === row.system)
+     && (!state.system || row.system === state.system) && (!state.planet || row.planet === state.planet))
+     .map(row => ({ ...row, resource: row.cargoId, resourceName: extraction.resources?.[row.cargoId] ?? `Cargo #${row.cargoId}` }));
+    appendMeasuredExtraction(grid, extraction, entries, geo, period, onlyStakes, stake, state.chart);
    } else {
-    appendExtraction(grid, result.claimStakes, stake ? [stake] : visibleStakes, consumption, onlyStakes, stake, state.chart);
+    appendConsumptionRates(grid, result.claimStakes, stake ? [stake] : visibleStakes, onlyStakes, stake, state.chart);
    }
   }
   if (onlyStakes) return;

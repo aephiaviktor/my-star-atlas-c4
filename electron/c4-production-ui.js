@@ -122,7 +122,7 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
         if (source === 'upgrading') notes.push('Verified materials installed at starbases');
         details.push('Cargo uses observed Fuel tank decreases on trips with a matched freight delivery. Upgrading uses observed contributions and installation refunds. Earlier account balances can leave gaps.');
       }
-      if (!source) notes.push('Crafting and Claim Stake extraction usage unavailable');
+      if (!source) notes.push('Starbase and Crafting Hab consumption unavailable');
       else if (['starbase', 'hab', 'extraction'].includes(source)) notes.push(`${sourceNames.get(source)} consumption data unavailable`);
     } else if (coverage && (!source || source === 'starbase' || source === 'hab')) {
       const crafting = coverage.crafting;
@@ -139,25 +139,16 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
       const firstRecorded = rows.reduce((first, row) =>
         stakeSources.has(row.source) && (!first || row.date < first) ? row.date : first, null);
       notes.push(firstRecorded ? `Partial Claim Stake history · first recorded ${firstRecorded} UTC` : 'Partial Claim Stake history');
-      if (consumption) notes.push('Claim Stake usage measured from net decreases');
-      else if (!source || source === 'extraction') {
-        if (rows.some(row => row.basis === 'historical-deliveries')) {
-          notes.push('Includes historical extraction minimums from net deliveries');
-          details.push('Historical extraction uses matched starbase unloads of extraction-only resources, net of possible deposits. It is dated by delivery and ends before measured output for the same stake and resource.');
-        }
-        if (stakes.historicalWarning) {
-          notes.push('Historical extraction unavailable');
-          details.push(stakes.historicalWarning);
-        } else if (source && !coverage.mining.imported) notes.push('Select Refresh data to import fleet deliveries');
-      }
+      notes.push(consumption ? 'Claim Stake usage measured from net decreases' : 'Claim Stake output measured from net increases');
       if (stakes.warning) {
         notes.push('Claim Stake verification paused');
         details.push(stakes.warning);
       } else if (stakes.pending) notes.push('Verifying Claim Stake settlements…');
       else if (stakes.status && stakes.status !== 'watching' && source) notes.push('Waiting for finalized account updates');
       details.push(consumption
-        ? 'Only verified decreases in resources with a negative net rate are counted. Fuel and other shared inputs appear under Claim Stake Operations. Earlier balances and cargo transfers can leave gaps.'
-        : 'Net output is measured from finalized balance changes. Earlier balances, unobserved periods and intervals with cargo transfers can leave gaps.');
+        ? 'Verified net inventory decreases are counted as usage. Fuel and other shared inputs appear under Claim Stake Operations.'
+        : 'Verified net inventory increases are counted as extraction or processing based on the installed buildings.');
+      details.push('Missing observations or multiple writes between snapshots can leave gaps.');
     }
     filterNote.textContent = notes.join(' · ');
     filterNote.title = details.join('\n');
