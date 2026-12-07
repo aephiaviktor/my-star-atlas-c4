@@ -10,6 +10,7 @@ const signatureLimit = 32;
 const movement = new Set(['WarpLane', 'WarpToCoordinate', 'StartSubwarp', 'StopSubwarp']);
 const travelStates = new Set(['MoveWarp', 'MoveSubwarp']);
 const transitions = new Set(['DockedToIdle', 'IdleToDocked', 'TheOneFleetStateHandler']);
+const arrival = new Set(['IdleToDocked', 'TheOneFleetStateHandler']);
 const contribute = 'ContributeToStarbaseUpgrade';
 const install = 'InstallStarbaseUpgradeResource';
 
@@ -68,10 +69,11 @@ export function activityConsumptionEvidence(decoded, interval, owner, { signatur
   const evidence = { signature, slot, time: decoded.time, source: after.source };
   if (after.source === 'cargo') {
     const fleetActions = instructions.filter(event => Object.values(event.accounts).includes(after.key));
-    if (!fleetActions.length || fleetActions.some(event => event.fleetAddress !== after.key || event.accounts.game !== game ||
-        (!movement.has(event.action) && !transitions.has(event.action)))) return null;
+    if (fleetActions.some(event => event.fleetAddress !== after.key || event.accounts.game !== game ||
+        (!movement.has(event.action) && !transitions.has(event.action) &&
+          !(event.action === 'TransferCargoToFleet' && event.parameters?.fuelTank?.__option === 'None')))) return null;
     if (!fleetActions.some(event => movement.has(event.action)) &&
-        !(travelStates.has(interval.previousState) && fleetActions.some(event => event.action !== 'DockedToIdle'))) return null;
+        !(travelStates.has(interval.previousState) && fleetActions.some(event => arrival.has(event.action)))) return null;
     return { ...evidence, fleet: after.key, cargoId: '2', quantity: interval.quantity };
   }
   const [action, duplicate] = instructions.filter(event => Object.values(event.accounts).includes(after.key));

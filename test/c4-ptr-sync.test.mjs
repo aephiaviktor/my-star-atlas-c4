@@ -9,6 +9,7 @@ import { PtrStore } from '../electron/c4-ptr-store.js';
 import { createPtrSync, PTR_START_SLOT } from '../electron/c4-ptr-sync.mjs';
 import { createRecentFleetRoles, fleetRoleCheckDue, mostRecentFleetRole } from '../electron/c4-recent-fleet-roles.mjs';
 import { activityConsumptionEvidence, installedUpgradeResources } from '../electron/c4-activity-consumption.mjs';
+import { projectCargoFuel } from '../electron/c4-fleet-activity.js';
 
 const base58 = getBase58Decoder();
 const key = n => base58.decode(new Uint8Array(32).fill(n));
@@ -28,6 +29,36 @@ test('Fuel tank decreases require a successful travel transaction without a comp
   const transfer = { ...move, action: 'TransferCargoToFleet' };
   assert.equal(activityConsumptionEvidence({ ...decoded, events: [transfer, move] }, interval, profile, row), null);
   assert.equal(activityConsumptionEvidence({ ...decoded, execution: 'Failed' }, interval, profile, row), null);
+});
+
+test('Cargo consumption includes arrival bundled with a freight unload that leaves the Fuel tank alone', () => {
+  const time = '2026-12-07T20:11:22Z';
+  const event = { program: sageProgram, fleetAddress: fleet, label: 'CF-01', creationSignature: 'creation' };
+  const transfer = (system, toLoad, toUnload, fuelTank = { __option: 'None' }) => ({
+    ...event, action: 'TransferCargoToFleet',
+    accounts: { fleet, game: ZINK_PTR_GAME_ADDRESS, systemAndStarbasePlayerSystem: system },
+    parameters: { fuelTank, cargoHold: { __option: 'Some', value: { toLoad, toUnload } } },
+  });
+  const accounts = { fleet, game: ZINK_PTR_GAME_ADDRESS };
+  const settlement = { ...event, action: 'TheOneFleetStateHandler', accounts };
+  const dock = { ...event, action: 'IdleToDocked', accounts };
+  const freight = [[301, '30000']];
+  const unload = transfer('destination', [], freight);
+  const row = { signature: 'arrival', slot: PTR_START_SLOT + 2 };
+  const decoded = { ...row, execution: 'Success', time, events: [settlement, dock, unload] };
+  const interval = { after: { source: 'cargo', key: fleet }, previousState: 'MoveSubwarp', quantity: '52' };
+  const evidence = activityConsumptionEvidence(decoded, interval, profile, row);
+  assert.equal(evidence?.quantity, '52');
+  const load = { signature: 'load', execution: 'Success', time, events: [transfer('origin', freight, [])] };
+  assert.deepEqual(projectCargoFuel([load, decoded], [evidence]), [
+    { ...evidence, fleet: 'CF-01', system: 'destination' },
+  ]);
+  for (const value of ['50', '-50']) {
+    const withTankTransfer = { ...decoded, events: [settlement, dock,
+      transfer('destination', [], freight, { __option: 'Some', value })] };
+    assert.equal(activityConsumptionEvidence(withTankTransfer, interval, profile, row), null);
+  }
+  assert.equal(activityConsumptionEvidence({ ...decoded, events: [unload] }, interval, profile, row), null);
 });
 
 test('Upgrading stores verified escrow and counts only material installed after refunds', t => {
