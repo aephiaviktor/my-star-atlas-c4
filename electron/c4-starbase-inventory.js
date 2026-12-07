@@ -1,0 +1,93 @@
+const { miningPeriod } = require('./c4-mining-charts');
+
+const DAY_MS = 86_400_000;
+const REFRESH_INTERVAL_MS = 60_000;
+const ALL_STARBASES = '__all__';
+
+function inventoryReport(snapshots, { faction, starbase, period, checkedAt }) {
+  const { start, end } = miningPeriod(checkedAt, period);
+  const starbases = new Map();
+  for (const snapshot of snapshots) {
+    for (const { id, label } of snapshot.starbases) starbases.set(id, label);
+  }
+  const selected = starbases.has(starbase) ? starbase : ALL_STARBASES;
+  const assets = new Map();
+  const balances = new Map();
+  for (const snapshot of snapshots) {
+    const time = Date.parse(snapshot.checkedAt);
+    if (time < start || time > end) continue;
+    const locations = selected === ALL_STARBASES ? snapshot.starbases
+      : snapshot.starbases.filter(row => row.id === selected);
+    if (!locations.length && selected !== ALL_STARBASES) continue;
+    const totals = new Map();
+    for (const location of locations) {
+      for (const { id, label, quantity } of location.items) {
+        assets.set(id, label);
+        totals.set(id, (totals.get(id) ?? 0n) + BigInt(quantity));
+      }
+    }
+    balances.set(snapshot.checkedAt.slice(0, 10), totals);
+  }
+  if (balances.size) {
+    for (const [id, label] of [[0, 'Ammunition'], [1, 'Food'], [2, 'Fuel']]) {
+      if (!assets.has(id)) assets.set(id, label);
+    }
+  }
+  const days = [];
+  for (let time = Math.floor(start / DAY_MS) * DAY_MS; time <= end; time += DAY_MS) {
+    const isoDate = new Date(time).toISOString().slice(0, 10);
+    days.push({ isoDate, label: isoDate.slice(5) });
+  }
+  return {
+    ok: true, faction,
+    isAggregate: selected === ALL_STARBASES, starbase: selected, starbaseLabel: starbases.get(selected),
+    starbases: [...starbases].map(([id, label]) => ({ id, label })).sort((a, b) => a.label.localeCompare(b.label)),
+    firstObservation: snapshots[0]?.checkedAt,
+    assets: [...assets].map(([id, label]) => ({
+      label,
+      days: days.map(day => ({
+        ...day,
+        value: balances.has(day.isoDate) ? Number(balances.get(day.isoDate).get(id) ?? 0n) : null,
+      })),
+    })).sort((a, b) => a.label.localeCompare(b.label)),
+  };
+}
+
+function createStarbaseInventory(database) {
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS starbase_inventory_day (
+      profile_key TEXT NOT NULL, day TEXT NOT NULL, snapshot TEXT NOT NULL,
+      PRIMARY KEY (profile_key, day)
+    ) WITHOUT ROWID
+  `);
+  const read = database.prepare('SELECT snapshot FROM starbase_inventory_day WHERE profile_key = ? ORDER BY day');
+  const write = database.prepare('INSERT OR REPLACE INTO starbase_inventory_day VALUES (?, ?, ?)');
+  const pending = new Map();
+  return {
+    async read(key, load, { faction, starbase, period, capture = true, force = false }) {
+      let history = read.all(key).map(row => JSON.parse(row.snapshot));
+      let warning;
+      if (capture && (force || !history.length || Date.now() - Date.parse(history.at(-1).checkedAt) >= REFRESH_INTERVAL_MS)) {
+        if (!pending.has(key)) {
+          const task = Promise.resolve().then(load).then(starbases => {
+            const checkedAt = new Date().toISOString();
+            write.run(key, checkedAt.slice(0, 10), JSON.stringify({ checkedAt, starbases }));
+          }).finally(() => pending.delete(key));
+          pending.set(key, task);
+        }
+      }
+      if (pending.has(key)) {
+        try {
+          await pending.get(key);
+          history = read.all(key).map(row => JSON.parse(row.snapshot));
+        } catch (error) {
+          if (!history.length) return { ok: false, error: 'Could not load starbase inventory. ' + error.message };
+          warning = 'Refresh failed. Showing saved inventory.';
+        }
+      }
+      return { ...inventoryReport(history, { faction, starbase, period, checkedAt: new Date().toISOString() }), warning };
+    },
+  };
+}
+
+module.exports = { createStarbaseInventory, inventoryReport };

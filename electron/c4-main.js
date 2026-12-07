@@ -94,10 +94,12 @@ if (!app.requestSingleInstanceLock()) {
     });
     const { DatabaseSync } = require('node:sqlite');
     const { createFleetHistory } = require('./c4-fleet-history');
+    const { createStarbaseInventory } = require('./c4-starbase-inventory');
     const { currentFleetRole } = require('./c4-fleet-activity');
     const { loadFleets } = require('./c4-fleets');
     const snapshots = new DatabaseSync(path.join(app.getPath('userData'), 'fleet-snapshots.sqlite'));
     const fleetHistory = createFleetHistory(snapshots);
+    const starbaseInventory = createStarbaseInventory(snapshots);
     app.on('will-quit', () => snapshots.close());
     const accountCache = createSessionCache(snapshots);
     const accountCacheKey = (kind, faction, profile) => JSON.stringify(['zink-ptr', kind, faction, profile]);
@@ -118,6 +120,15 @@ if (!app.requestSingleInstanceLock()) {
       const selected = ['MUD', 'ONI', 'USTUR'].includes(faction) ? faction : saved.faction;
       return { faction: selected, profile: saved.playerProfiles?.[selected] };
     }
+    handle('inventory:daily', async (options = {}) => {
+      const { faction, profile } = profileFor(await settings.get(), options.faction);
+      if (!profile) return { ok: false, error: 'Configure a C4 player profile in Settings.' };
+      return starbaseInventory.read(accountCacheKey('starbase-inventory', faction, profile),
+        async () => (await getReferenceData()).loadStarbaseInventory(profile), {
+          faction, starbase: options.starbase, period: options.period,
+          capture: options.capture !== false, force: options.force === true,
+        });
+    });
     handle('claim-stakes:list', async (options = {}) => {
       const { faction, profile } = profileFor(await settings.get(), options.faction);
       if (!profile) return { ok: false, error: 'Configure a C4 player profile' };
@@ -395,7 +406,7 @@ if (!app.requestSingleInstanceLock()) {
       };
     });
     const empty = () => ({ ok: true, rows: [], fleets: [], resources: [], days: [], events: [], trades: [], rawTransactions: [], checkedAt: new Date().toISOString() });
-    for (const name of ['earnings:snapshot', 'earnings:cargo-allocation', 'marketplace:snapshot', 'marketplace:sync', 'sdu:consumption', 'consumption:crafting', 'consumption:upgrading', 'consumption:cargo', 'pcr:daily', 'inventory:daily', 'optimization:scanning', 'optimization:upgrading', 'telemetry:rpc-usage-day']) handle(name, empty);
+    for (const name of ['earnings:snapshot', 'earnings:cargo-allocation', 'marketplace:snapshot', 'marketplace:sync', 'sdu:consumption', 'consumption:crafting', 'consumption:upgrading', 'consumption:cargo', 'optimization:scanning', 'optimization:upgrading', 'telemetry:rpc-usage-day']) handle(name, empty);
     handle('rpc-limiter:send-settings', () => ({ ok: false, error: 'Not connected in the empty C4 shell' }));
     win = new BrowserWindow({
       width: 1440, height: 920, minWidth: 1100, minHeight: 720,

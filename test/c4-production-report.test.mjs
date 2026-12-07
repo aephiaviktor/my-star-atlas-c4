@@ -3,8 +3,53 @@ import { test } from 'node:test';
 import { resolveCraftingUnits } from '../electron/c4-crafting-output.mjs';
 import production from '../electron/c4-production-report.js';
 import scanning from '../electron/c4-scanning-report.js';
+import { createStarbaseInventory, inventoryReport } from '../electron/c4-starbase-inventory.js';
+import { DatabaseSync } from 'node:sqlite';
 
 const { productionReport, consumptionReport, summarizeProduction, assetOptions, sources, feeAsset } = production;
+
+const starbase = (id, food) => ({
+  id, label: id.toUpperCase(), items: food === 0 ? [] : [{ id: 1, label: 'Food', quantity: String(food) }],
+});
+
+test('Inventory periods preserve complete snapshots, true zeros, and missing days', () => {
+  const history = [
+    { checkedAt: '2026-11-24T11:00:00Z', starbases: [starbase('a', 5), starbase('b', 8)] },
+    { checkedAt: '2026-12-05T11:00:00Z', starbases: [starbase('a', 10), starbase('b', 3)] },
+    { checkedAt: '2026-12-07T11:00:00Z', starbases: [starbase('a', 0), starbase('b', 4)] },
+  ];
+  const selection = { faction: 'USTUR', checkedAt: '2026-12-07T12:00:00Z', period: '7' };
+  const aggregate = inventoryReport(history, selection);
+  const foodDays = report => report.assets.find(asset => asset.label === 'Food').days;
+  assert.equal(foodDays(aggregate).length, 7);
+  assert.deepEqual(foodDays(aggregate).slice(-3).map(day => day.value), [13, null, 4]);
+  assert.deepEqual(aggregate.assets.find(asset => asset.label === 'Ammunition').days.slice(-3).map(day => day.value), [0, null, 0]);
+  const single = inventoryReport(history, { ...selection, starbase: 'a', period: 'launch' });
+  assert.equal(foodDays(single).find(day => day.isoDate === '2026-11-24').value, 5);
+  assert.deepEqual(foodDays(single).slice(-3).map(day => day.value), [10, null, 0]);
+});
+
+test('Inventory refreshes share a snapshot and saved history is scoped to the profile', async t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const firstReader = createStarbaseInventory(db);
+  let captures = 0;
+  const load = async () => { captures += 1; return [starbase('a', 5)]; };
+  const selection = { faction: 'USTUR', period: '7' };
+  const [first, concurrent] = await Promise.all([
+    firstReader.read('profile-a', load, selection),
+    firstReader.read('profile-a', load, { ...selection, capture: false }),
+  ]);
+  assert.deepEqual(first, concurrent);
+  const reopened = createStarbaseInventory(db);
+  assert.deepEqual(await reopened.read('profile-a', load, { ...selection, capture: false }), first);
+  const absent = await reopened.read('profile-b', load, { ...selection, capture: false });
+  assert.deepEqual(absent.starbases, []);
+  const offline = await reopened.read('profile-a', async () => { throw Error('offline'); }, { ...selection, force: true });
+  assert.deepEqual(offline.assets, first.assets);
+  assert.match(offline.warning, /saved inventory/);
+  assert.equal(captures, 1);
+});
 
 test('daily Production combines matching cargo IDs and retains each source and proven location', () => {
   const baselines = resolveCraftingUnits([{

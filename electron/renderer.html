@@ -96,7 +96,6 @@
               <button class="subtab-button" type="button" data-subtab="crafting" aria-selected="false">Crafting</button>
               <button class="subtab-button" type="button" data-subtab="production" aria-selected="false">Production</button>
               <button class="subtab-button" type="button" data-subtab="consumption" aria-selected="false">Consumption</button>
-              <button class="subtab-button" type="button" data-subtab="pct-charts" aria-selected="false">PCR Charts</button>
               <button class="subtab-button" type="button" data-subtab="inventory" aria-selected="false">Inventory</button>
             </div>
             <div class="subtab-bar toolbar-tab-group" data-toolbar-section="fleet" role="tablist" aria-label="Fleet views" hidden>
@@ -755,80 +754,13 @@
             </div>
           </div>
 
-          <div class="production-panel" data-production-panel="pct-charts">
-            <div class="pcr-toolbar">
-              <span class="pcr-toolbar-label">Production / Consumption</span>
-              <span id="pcr-faction-note" class="pcr-toolbar-note">Last 30 days · production ÷ consumption</span>
-            </div>
-
-            <div id="pcr-chart-grid" class="pcr-chart-grid">
-              <section class="pcr-chart-card" data-pcr-category="raw-material">
-                <header class="pcr-chart-header">
-                  <h3 class="pcr-chart-title">Raw Material</h3>
-                  <span id="pcr-raw-material-summary" class="pcr-chart-summary">--</span>
-                </header>
-                <div id="pcr-raw-material-svg-wrap" class="pcr-chart-svg-wrap" aria-label="Raw Material PCR over the last 30 days">
-                  <div class="chart-empty">Awaiting C4 data</div>
-                </div>
-                <div id="pcr-raw-material-legend" class="pcr-chart-legend"></div>
-              </section>
-
-              <section class="pcr-chart-card" data-pcr-category="consumable">
-                <header class="pcr-chart-header">
-                  <h3 class="pcr-chart-title">Consumable</h3>
-                  <span id="pcr-consumable-summary" class="pcr-chart-summary">--</span>
-                </header>
-                <div id="pcr-consumable-svg-wrap" class="pcr-chart-svg-wrap" aria-label="Consumable PCR over the last 30 days">
-                  <div class="chart-empty">Awaiting C4 data</div>
-                </div>
-                <div id="pcr-consumable-legend" class="pcr-chart-legend"></div>
-              </section>
-
-              <section class="pcr-chart-card" data-pcr-category="compound-material">
-                <header class="pcr-chart-header">
-                  <h3 class="pcr-chart-title">Compound Material</h3>
-                  <span id="pcr-compound-material-summary" class="pcr-chart-summary">--</span>
-                </header>
-                <div id="pcr-compound-material-svg-wrap" class="pcr-chart-svg-wrap" aria-label="Compound Material PCR over the last 30 days">
-                  <div class="chart-empty">Awaiting C4 data</div>
-                </div>
-                <div id="pcr-compound-material-legend" class="pcr-chart-legend"></div>
-              </section>
-
-              <section class="pcr-chart-card" data-pcr-category="component">
-                <header class="pcr-chart-header">
-                  <h3 class="pcr-chart-title">Component</h3>
-                  <span id="pcr-component-summary" class="pcr-chart-summary">--</span>
-                </header>
-                <div id="pcr-component-svg-wrap" class="pcr-chart-svg-wrap" aria-label="Component PCR over the last 30 days">
-                  <div class="chart-empty">Awaiting C4 data</div>
-                </div>
-                <div id="pcr-component-legend" class="pcr-chart-legend"></div>
-              </section>
-
-              <section class="pcr-chart-card" data-pcr-category="data">
-                <header class="pcr-chart-header">
-                  <h3 class="pcr-chart-title">Data</h3>
-                  <span id="pcr-data-summary" class="pcr-chart-summary">--</span>
-                </header>
-                <div id="pcr-data-svg-wrap" class="pcr-chart-svg-wrap" aria-label="Data PCR over the last 30 days">
-                  <div class="chart-empty">Awaiting C4 data</div>
-                </div>
-                <div id="pcr-data-legend" class="pcr-chart-legend"></div>
-              </section>
-            </div>
-          </div>
-
           <div class="production-panel" data-production-panel="inventory">
             <div class="inv-toolbar">
-              <label class="inv-starbase-filter">
-                <span>Starbase</span>
-                <select id="inv-starbase-select" aria-label="Starbase filter">
-                  <option value="__all__">All starbases (faction aggregate)</option>
-                </select>
-              </label>
-              <div id="inv-faction-note" class="inv-faction-note">Last 30 days · inventory at starbase</div>
-              <div id="inv-debug-strip" class="inv-debug-strip">wide card: not yet rendered</div>
+              <select id="inv-starbase-select" aria-label="Starbase">
+                <option value="__all__">All starbases</option>
+              </select>
+              <select id="inv-period-select" aria-label="Period"></select>
+              <div id="inv-faction-note" class="inv-faction-note" role="status"></div>
             </div>
 
             <div class="inv-line-grid">

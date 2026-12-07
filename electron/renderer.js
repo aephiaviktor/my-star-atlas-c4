@@ -373,35 +373,6 @@ const consTotalTopNote = document.querySelector('#consumption-total-top-note');
 const consTotalAssetCountValue = document.querySelector('#consumption-total-asset-count-value');
 const consTotalAssetCountNote = document.querySelector('#consumption-total-asset-count-note');
 const consTotalChartGrid = document.querySelector('#consumption-total-chart-grid');
-const pcrChartGrid = document.querySelector('#pcr-chart-grid');
-const pcrFactionNote = document.querySelector('#pcr-faction-note');
-const pcrCategoryRefs = Object.freeze({
-  'raw-material': {
-    summary: document.querySelector('#pcr-raw-material-summary'),
-    svgWrap: document.querySelector('#pcr-raw-material-svg-wrap'),
-    legend: document.querySelector('#pcr-raw-material-legend'),
-  },
-  consumable: {
-    summary: document.querySelector('#pcr-consumable-summary'),
-    svgWrap: document.querySelector('#pcr-consumable-svg-wrap'),
-    legend: document.querySelector('#pcr-consumable-legend'),
-  },
-  'compound-material': {
-    summary: document.querySelector('#pcr-compound-material-summary'),
-    svgWrap: document.querySelector('#pcr-compound-material-svg-wrap'),
-    legend: document.querySelector('#pcr-compound-material-legend'),
-  },
-  component: {
-    summary: document.querySelector('#pcr-component-summary'),
-    svgWrap: document.querySelector('#pcr-component-svg-wrap'),
-    legend: document.querySelector('#pcr-component-legend'),
-  },
-  data: {
-    summary: document.querySelector('#pcr-data-summary'),
-    svgWrap: document.querySelector('#pcr-data-svg-wrap'),
-    legend: document.querySelector('#pcr-data-legend'),
-  },
-});
 const factionButtons = Array.from(document.querySelectorAll('.faction-button'));
 
 let currentSection = 'production';
@@ -681,7 +652,6 @@ let latestConsUpgradingResult = null;
 let latestConsScanningResult = null;
 let latestConsCargoResult = null;
 let latestConsTotalResult = null;
-let latestPcrResult = null;
 let selectedConsMiningStarbase = '';
 let selectedConsMiningFleet = '';
 let selectedConsCraftingStarbase = '';
@@ -1348,7 +1318,7 @@ const assetChartColors = Object.freeze({
   'Survey Data Unit': '#ab7b72',
   Titanium: '#5f6674',
   'Titanium Ore': '#7f6f66',
-  // Additional assets surfaced by PCR Charts (production + consumption sides)
+  // Additional resource colors
   'Copper Wire': '#a36a3d',
   Diamond: '#9fd8e2',
   Graphene: '#3f5e6e',
@@ -1364,51 +1334,6 @@ const assetChartColors = Object.freeze({
   'Super Conductor': '#4f9ab2',
   'Strange Emitter': '#b65d9a',
 });
-
-const PCR_CATEGORIES = Object.freeze([
-  Object.freeze({
-    id: 'raw-material',
-    label: 'Raw Material',
-    assets: ['Arco', 'Biomass', 'Carbon', 'Copper Ore', 'Diamond', 'Hydrogen', 'Iron Ore', 'Lumanite', 'Nitrogen', 'Rochinol', 'Silica', 'Titanium Ore'],
-    // Production: mining rss. Consumption: crafting input (raw materials are
-    // crafting ingredients; they aren't burned by mining or upgrade).
-    sources: { production: ['mining'], consumption: ['crafting'] },
-  }),
-  Object.freeze({
-    id: 'consumable',
-    label: 'Consumable',
-    assets: ['Ammunition', 'Food', 'Fuel', 'Ink', 'Toolkit'],
-    // Production: crafting output. Consumption: every source that can
-    // burn a consumable (mining ammo/food/fuel, crafting input, upgrade
-    // input, sdu food, movement fuel).
-    sources: { production: ['crafting'], consumption: ['mining', 'crafting', 'upgrade', 'sdu', 'movement'] },
-  }),
-  Object.freeze({
-    id: 'compound-material',
-    label: 'Compound Material',
-    assets: ['Aerogel', 'Crystal Lattice', 'Copper Wire', 'Copper', 'Electronics', 'Graphene', 'Hydrocarbon', 'Iron', 'Magner', 'Polymer', 'Steel', 'Titanium'],
-    sources: { production: ['crafting'], consumption: ['crafting', 'upgrade'] },
-  }),
-  Object.freeze({
-    id: 'component',
-    label: 'Component',
-    assets: ['Energy Substrate', 'Electromagnet', 'Framework', 'Field Stabilizer', 'Power Source', 'Particle Accelerator', 'Super Conductor', 'Strange Emitter'],
-    sources: { production: ['crafting'], consumption: ['crafting', 'upgrade'] },
-  }),
-  Object.freeze({
-    id: 'data',
-    label: 'Data',
-    assets: ['Survey Data Unit'],
-    sources: { production: ['sdu'], consumption: ['crafting', 'upgrade'] },
-  }),
-]);
-
-// PCR chart state: which assets are visible per category. Persists across
-// sub-tab toggles and faction switches, scoped per faction.
-const pcrAssetVisibility = new Map(); // faction -> Map<categoryId, Set<assetName>>
-const PCR_MAX_RATIO = 3.0;
-const PCR_MAX_INF_RATIO = 3.0; // visual cap for production > 0, consumption == 0
-const PCR_RATIO_REFERENCE = 1.0;
 
 // Per-faction caching for instant switching and per-filter caching
 const factionCache = new Map();
@@ -1494,7 +1419,6 @@ async function runFactionBackgroundPrefetch(generation, faction, activeSection) 
     { key: 'consumption-crafting', cached: () => isConsumptionCraftingCacheFresh(settings, '', ''), load: () => refreshConsCrafting({ settings, starbaseFilter: '', recipeFilter: '' }) },
     { key: 'consumption-upgrading', cached: () => isConsumptionUpgradingCacheFresh(settings, '', ''), load: () => refreshConsUpgrading({ settings, starbaseFilter: '', componentFilter: '' }) },
     { key: 'consumption-total', cached: () => isConsumptionTotalCacheFresh(settings, '', ''), load: () => refreshConsTotal({ settings, starbaseFilter: '', assetFilter: '' }) },
-    { key: 'pcr', cached: () => Boolean(getCachedFactionResult(faction, 'pcr')), load: async () => { const result = await api.getPcrCharts(settings); if (result?.ok) setCachedFactionResult(faction, 'pcr', result); } },
     { key: 'inventory', cached: () => Boolean(getCachedFactionResult(faction, 'inventory::__all__')), load: async () => { const result = await api.getInventory({ ...settings, starbaseFilter: '__all__' }); if (result?.ok) setCachedFactionResult(faction, 'inventory::__all__', result); } },
   ];
   const optimizationTasks = [
@@ -1982,7 +1906,6 @@ function resetFactionScopedState() {
   latestConsScanningResult = null;
   latestConsCargoResult = null;
   latestConsTotalResult = null;
-  latestPcrResult = null;
   // Earnings table filter+sort state is data-value keyed (fleet name,
   // raw material, date string), so it must reset on faction switch
   // or the previous faction's filter would still be active against
@@ -2042,11 +1965,10 @@ function resetLegacyInfluxPrimaryState() {
   latestConsScanningResult = null;
   latestConsCargoResult = null;
   latestConsTotalResult = null;
-  latestPcrResult = null;
   latestInventoryResult = null;
   for (const cache of factionCache.values()) {
     for (const key of Object.keys(cache)) {
-      if (key === 'pcr' || key.startsWith('inventory::') || /^(?:sdu|mining|crafting|production|consMining|consCrafting|consUpgrading|consScanning|consCargo|consTotal)$/.test(key) || /:(?:sdu|mining|crafting|production|consMining|consCrafting|consUpgrading|consScanning|consCargo|consTotal):/.test(key)) delete cache[key];
+      if (key.startsWith('inventory::') || /^(?:sdu|mining|crafting|production|consMining|consCrafting|consUpgrading|consScanning|consCargo|consTotal)$/.test(key) || /:(?:sdu|mining|crafting|production|consMining|consCrafting|consUpgrading|consScanning|consCargo|consTotal):/.test(key)) delete cache[key];
     }
   }
 }
@@ -4035,530 +3957,11 @@ async function refreshConsTotal({ force = false, settings = latestSettings || ge
   return settled;
 }
 
-/* ---- PCR Charts ---- */
-
-function pcrGetCategoryVisibility(faction, categoryId) {
-  if (!pcrAssetVisibility.has(faction)) pcrAssetVisibility.set(faction, new Map());
-  const factionMap = pcrAssetVisibility.get(faction);
-  if (!factionMap.has(categoryId)) factionMap.set(categoryId, new Set());
-  return factionMap.get(categoryId);
-}
-
-function pcrToggleAsset(categoryId, assetName) {
-  const faction = normalizeFaction(latestSettings?.faction);
-  const set = pcrGetCategoryVisibility(faction, categoryId);
-  if (set.has(assetName)) set.delete(assetName);
-  else set.add(assetName);
-  if (latestPcrResult && latestPcrResult.faction === faction) {
-    renderPcrCharts(latestPcrResult);
-  }
-}
-
-function pcrSetAllAssets(categoryId, assets, hidden) {
-  const faction = normalizeFaction(latestSettings?.faction);
-  const set = pcrGetCategoryVisibility(faction, categoryId);
-  set.clear();
-  if (hidden) {
-    for (const asset of assets) set.add(asset.label);
-  }
-  if (latestPcrResult && latestPcrResult.faction === faction) {
-    renderPcrCharts(latestPcrResult);
-  }
-}
-
-function pcrBucketAssetsByCategory(result) {
-  const buckets = new Map();
-  for (const category of PCR_CATEGORIES) {
-    buckets.set(category.id, { category, assets: [] });
-  }
-  const assets = Array.isArray(result?.assets) ? result.assets : [];
-  const assetsByLabel = new Map(assets.map((asset) => [asset.label, asset]));
-  for (const category of PCR_CATEGORIES) {
-    const bucket = buckets.get(category.id);
-    for (const assetName of category.assets) {
-      const asset = assetsByLabel.get(assetName);
-      if (!asset) continue;
-      bucket.assets.push(asset);
-    }
-  }
-  return buckets;
-}
-
-function pcrRatioValue(asset, day) {
-  if (day.ratio === null) {
-    if (day.production > 0 && day.consumption === 0) {
-      return { ratio: PCR_MAX_INF_RATIO, clipped: true };
-    }
-    return null; // both zero → skip
-  }
-  if (day.ratio > PCR_MAX_RATIO) {
-    return { ratio: PCR_MAX_RATIO, clipped: true };
-  }
-  return { ratio: day.ratio, clipped: false };
-}
-
-function pcrFormatRatio(ratio) {
-  if (!Number.isFinite(ratio)) return '∞';
-  if (ratio >= PCR_MAX_RATIO - 1e-6) return '∞';
-  if (ratio === 0) return '0.00';
-  if (ratio >= 10) return ratio.toFixed(1);
-  if (ratio >= 1) return ratio.toFixed(2);
-  return ratio.toFixed(2);
-}
-
-function pcrFormatInteger(value) {
-  const n = Number(value) || 0;
-  if (!Number.isFinite(n)) return '--';
-  if (Math.abs(n) >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
-  if (Math.abs(n) >= 1e6) return `${(n / 1e6).toFixed(2)}M`;
-  if (Math.abs(n) >= 1e3) return `${(n / 1e3).toFixed(1)}k`;
-  return String(Math.round(n));
-}
-
-function pcrCategorySummary(bucket) {
-  const visible = bucket.assets;
-  if (!visible.length) return 'No assets in this category yet';
-  const totalProd = visible.reduce((sum, asset) => sum + asset.productionTotal, 0);
-  const totalCons = visible.reduce((sum, asset) => sum + asset.consumptionTotal, 0);
-  if (totalProd === 0 && totalCons === 0) {
-    return `${visible.length} asset${visible.length === 1 ? '' : 's'} · no activity`;
-  }
-  let ratioLabel;
-  if (totalProd > 0 && totalCons === 0) ratioLabel = '∞';
-  else if (totalCons === 0) ratioLabel = '--';
-  else ratioLabel = (totalProd / totalCons).toFixed(2);
-  return `${visible.length} asset${visible.length === 1 ? '' : 's'} · P/C ${ratioLabel} (${pcrFormatInteger(totalProd)} / ${pcrFormatInteger(totalCons)})`;
-}
-
-// Compute the first "complete" day for a category's chart: the first
-// day in the window where every relevant production + consumption
-// source has started reporting. If the latest first-day across sources
-// is the window's first day (all sources have been collecting for the
-// full 30 days), we return null to mean "no trimming needed" and show
-// the full window. If a source started mid-window, we trim to the day
-// after its first day (so we only show days where every source has
-// full coverage, not the partial first day).
-function pcrComputeFirstDay(category, days, sourceFirstDays) {
-  if (!days.length) return null;
-  const sources = category.sources || {};
-  const prodSources = sources.production || [];
-  const consSources = sources.consumption || [];
-  if (!prodSources.length && !consSources.length) return null;
-  const windowFirstDay = days[0].isoDate;
-  let latestFirstDay = null;
-  for (const source of prodSources) {
-    const first = sourceFirstDays?.production?.[source];
-    if (first && (!latestFirstDay || first > latestFirstDay)) latestFirstDay = first;
-  }
-  for (const source of consSources) {
-    const first = sourceFirstDays?.consumption?.[source];
-    if (first && (!latestFirstDay || first > latestFirstDay)) latestFirstDay = first;
-  }
-  if (!latestFirstDay) return null;
-  if (latestFirstDay <= windowFirstDay) return null;
-  // Add one day so the chart's first day is the first day where every
-  // source has been reporting for a full window, not the partial day
-  // the latest source actually started.
-  const next = new Date(`${latestFirstDay}T00:00:00Z`);
-  next.setUTCDate(next.getUTCDate() + 1);
-  return next.toISOString().slice(0, 10);
-}
-
-function pcrCreateLineChart(category, days, assets) {
-  const wrap = pcrCategoryRefs[category.id]?.svgWrap;
-  if (!wrap) return;
-
-  wrap.textContent = '';
-  if (!assets.length) {
-    const empty = document.createElement('div');
-    empty.className = 'pcr-empty-state';
-    empty.textContent = 'No activity for this player profile';
-    wrap.appendChild(empty);
-    return;
-  }
-
-  const padding = { top: 14, right: 14, bottom: 26, left: 40 };
-
-  // Trim the days array to start from the first "complete" day for this
-  // category. Some categories (Raw Material, Consumable) are dominated
-  // by data sources that started mid-window (e.g. mining with the new
-  // faction tag) — showing the early days as a flat line with no
-  // consumption would be misleading. The first complete day is the day
-  // after the latest "first day with any data" across the category's
-  // production + consumption sources.
-  if (days.length && category.sources && latestPcrResult?.sourceFirstDays) {
-    const firstDay = pcrComputeFirstDay(category, days, latestPcrResult.sourceFirstDays);
-    if (firstDay) {
-      const trimmed = days.filter((d) => d.isoDate >= firstDay);
-      if (!trimmed.length) {
-        const empty = document.createElement('div');
-        empty.className = 'pcr-empty-state';
-        empty.textContent = 'No complete days yet for this category';
-        wrap.appendChild(empty);
-        return;
-      }
-      days = trimmed;
-    }
-  }
-
-  const dayKeys = new Set(days.map((day) => day.isoDate));
-  const chartAssets = assets
-    .map((asset) => ({
-      ...asset,
-      days: (asset.days || []).filter((day) => dayKeys.has(day.isoDate)),
-    }))
-    .filter((asset) => asset.days.length > 0);
-  const dayCount = days.length;
-
-  // Measure available space; default to 600x320 if the wrap hasn't been
-  // laid out yet.
-  const width = Math.max(wrap.clientWidth, 320);
-  const height = Math.max(wrap.clientHeight, 280);
-  const innerWidth = Math.max(width - padding.left - padding.right, 1);
-  const innerHeight = Math.max(height - padding.top - padding.bottom, 1);
-  const xStep = dayCount > 1 ? innerWidth / (dayCount - 1) : 0;
-
-  // Grid + balance line. Rendered as positioned divs so text stays at
-  // consistent CSS pixel size regardless of the wrap width.
-  const grid = document.createElement('div');
-  grid.className = 'pcr-chart-grid-overlay';
-  grid.style.position = 'absolute';
-  grid.style.left = '0';
-  grid.style.top = '0';
-  grid.style.right = '0';
-  grid.style.bottom = '0';
-  grid.style.pointerEvents = 'none';
-
-  const yTicks = [0, 0.5, 1, 1.5, 2, 2.5, 3];
-  for (const tick of yTicks) {
-    const y = padding.top + innerHeight - (tick / PCR_MAX_RATIO) * innerHeight;
-    const line = document.createElement('div');
-    line.className = `pcr-grid-line${Math.abs(tick - 1) < 1e-6 ? ' pcr-grid-balance' : ''}`;
-    line.style.position = 'absolute';
-    line.style.left = `${padding.left}px`;
-    line.style.right = `${padding.right}px`;
-    line.style.top = `${y}px`;
-    line.style.height = '1px';
-    line.style.background = 'rgba(143, 168, 178, 0.18)';
-    if (Math.abs(tick - 1) >= 1e-6) grid.appendChild(line);
-
-    const label = document.createElement('div');
-    label.className = 'pcr-axis-label';
-    label.textContent = String(tick);
-    label.style.position = 'absolute';
-    label.style.right = `${width - padding.left + 6}px`;
-    label.style.top = `${y - 6}px`;
-    label.style.color = 'var(--muted)';
-    label.style.fontSize = '10px';
-    label.style.lineHeight = '12px';
-    label.style.fontVariantNumeric = 'tabular-nums';
-    grid.appendChild(label);
-  }
-
-  // y-axis caption
-  const yCaption = document.createElement('div');
-  yCaption.className = 'pcr-y-caption';
-  yCaption.textContent = 'P/C ratio';
-  yCaption.style.position = 'absolute';
-  yCaption.style.left = `${padding.left}px`;
-  yCaption.style.top = '0px';
-  yCaption.style.color = 'var(--muted)';
-  yCaption.style.fontSize = '10px';
-  yCaption.style.lineHeight = '12px';
-  grid.appendChild(yCaption);
-
-  // x-axis day labels (every fifth day, plus first and last)
-  for (let i = 0; i < days.length; i += 1) {
-    if (i !== 0 && i !== days.length - 1 && i % 5 !== 0) continue;
-    const day = days[i];
-    const x = padding.left + (dayCount > 1 ? i * xStep : innerWidth / 2);
-    const label = document.createElement('div');
-    label.className = 'pcr-day-label';
-    label.textContent = day.label;
-    label.style.position = 'absolute';
-    label.style.left = `${x}px`;
-    label.style.top = `${padding.top + innerHeight + 4}px`;
-    label.style.transform = 'translateX(-50%)';
-    label.style.color = 'var(--muted)';
-    label.style.fontSize = '9px';
-    label.style.lineHeight = '12px';
-    label.style.fontVariantNumeric = 'tabular-nums';
-    grid.appendChild(label);
-  }
-
-  wrap.appendChild(grid);
-
-  // SVG layer for the lines and points. Uses 1:1 viewBox so the lines
-  // stay 1:1 with the CSS pixel grid above.
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('class', 'pcr-chart-svg');
-  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-  svg.setAttribute('preserveAspectRatio', 'none');
-  svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', `${category.label} production to consumption ratio over the last 30 days`);
-
-  // Balance line as part of the SVG so it stays anchored to the data
-  // (CSS pixel lines would jitter on resize; the SVG is laid out once
-  // per render).
-  const balanceY = padding.top + innerHeight - (1 / PCR_MAX_RATIO) * innerHeight;
-  const balance = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-  balance.setAttribute('x1', String(padding.left));
-  balance.setAttribute('x2', String(padding.left + innerWidth));
-  balance.setAttribute('y1', String(balanceY));
-  balance.setAttribute('y2', String(balanceY));
-  balance.setAttribute('class', 'pcr-balance-line');
-  svg.appendChild(balance);
-
-  const faction = normalizeFaction(latestSettings?.faction);
-  const visibilitySet = pcrGetCategoryVisibility(faction, category.id);
-  const hiddenAssets = new Set();
-  for (const asset of chartAssets) {
-    if (visibilitySet.has(asset.label)) hiddenAssets.add(asset.label);
-  }
-
-  const segments = [];
-  for (const asset of chartAssets) {
-    const color = getAssetChartColor(asset.label);
-    const isHidden = hiddenAssets.has(asset.label);
-    const points = [];
-    for (let i = 0; i < asset.days.length; i += 1) {
-      const day = asset.days[i];
-      const resolved = pcrRatioValue(asset, day);
-      if (!resolved) continue;
-      const x = padding.left + (dayCount > 1 ? i * xStep : innerWidth / 2);
-      const y = padding.top + innerHeight - (resolved.ratio / PCR_MAX_RATIO) * innerHeight;
-      points.push({ x, y, day, resolved, asset });
-    }
-    if (points.length < 1) continue;
-
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    const d = points.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(2)} ${p.y.toFixed(2)}`).join(' ');
-    path.setAttribute('d', d);
-    path.setAttribute('class', `pcr-line${isHidden ? ' muted' : ''}`);
-    path.setAttribute('stroke', isHidden ? 'rgba(143, 168, 178, 0.4)' : color);
-    path.dataset.asset = asset.label;
-    svg.appendChild(path);
-    segments.push({ asset, color, points, isHidden });
-
-    for (const p of points) {
-      if (p.resolved.clipped) {
-        const tri = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-        const size = 4;
-        const dTri = `M ${p.x} ${p.y - size} L ${p.x - size} ${p.y + size / 2} L ${p.x + size} ${p.y + size / 2} Z`;
-        tri.setAttribute('d', dTri);
-        tri.setAttribute('class', `pcr-clipped-point${isHidden ? ' muted' : ''}`);
-        tri.setAttribute('fill', isHidden ? 'rgba(143, 168, 178, 0.4)' : color);
-        tri.setAttribute('stroke', isHidden ? 'rgba(143, 168, 178, 0.4)' : color);
-        svg.appendChild(tri);
-      } else {
-        const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-        dot.setAttribute('cx', String(p.x.toFixed(2)));
-        dot.setAttribute('cy', String(p.y.toFixed(2)));
-        dot.setAttribute('r', '2.4');
-        dot.setAttribute('class', `pcr-point${isHidden ? ' muted' : ''}`);
-        dot.setAttribute('fill', isHidden ? 'rgba(143, 168, 178, 0.4)' : color);
-        svg.appendChild(dot);
-      }
-    }
-  }
-
-  // Tooltip layer
-  const tooltip = document.createElement('div');
-  tooltip.className = 'pcr-tooltip';
-  tooltip.style.display = 'none';
-  wrap.appendChild(svg);
-  wrap.appendChild(tooltip);
-
-  const pxPerUnitX = () => wrap.clientWidth / width;
-  const pxPerUnitY = () => wrap.clientHeight / height;
-
-  const onMove = (event) => {
-    if (!segments.length) return;
-    const rect = svg.getBoundingClientRect();
-    const xPx = event.clientX - rect.left;
-    const xCss = (xPx / rect.width) * width;
-    if (xCss < padding.left - 4 || xCss > padding.left + innerWidth + 4) {
-      tooltip.style.display = 'none';
-      return;
-    }
-    let dayIndex;
-    if (dayCount === 1) dayIndex = 0;
-    else {
-      dayIndex = Math.round((xCss - padding.left) / xStep);
-      dayIndex = Math.max(0, Math.min(dayCount - 1, dayIndex));
-    }
-    const day = days[dayIndex];
-    const visibleSegments = segments.filter((s) => !s.isHidden);
-    if (!visibleSegments.length) {
-      tooltip.style.display = 'none';
-      return;
-    }
-    tooltip.textContent = '';
-    const heading = document.createElement('div');
-    heading.style.fontWeight = '600';
-    heading.style.marginBottom = '4px';
-    heading.textContent = day.label;
-    tooltip.appendChild(heading);
-    for (const seg of visibleSegments) {
-      const assetDay = seg.asset.days[dayIndex];
-      const resolved = pcrRatioValue(seg.asset, assetDay);
-      const ratioText = !resolved
-        ? 'no data'
-        : resolved.clipped
-          ? '∞'
-          : pcrFormatRatio(resolved.ratio);
-      const row = document.createElement('div');
-      row.className = 'pcr-tooltip-row';
-      const swatch = document.createElement('span');
-      swatch.className = 'pcr-tooltip-swatch';
-      swatch.style.background = seg.color;
-      const label = document.createElement('span');
-      label.textContent = seg.asset.label;
-      const values = document.createElement('span');
-      values.style.color = 'var(--muted)';
-      values.textContent = `${pcrFormatInteger(assetDay.production)} / ${pcrFormatInteger(assetDay.consumption)}`;
-      const ratio = document.createElement('span');
-      ratio.style.marginLeft = '6px';
-      ratio.textContent = ratioText;
-      row.append(swatch, label, values, ratio);
-      tooltip.appendChild(row);
-    }
-    tooltip.style.display = 'block';
-    const left = padding.left + dayIndex * xStep;
-    const tipRect = tooltip.getBoundingClientRect();
-    const wrapRect = wrap.getBoundingClientRect();
-    let tx = left * pxPerUnitX() - tipRect.width / 2;
-    tx = Math.max(4, Math.min(wrapRect.width - tipRect.width - 4, tx));
-    const ty = padding.top * pxPerUnitY() + 4;
-    tooltip.style.left = `${tx}px`;
-    tooltip.style.top = `${ty}px`;
-  };
-  const onLeave = () => {
-    tooltip.style.display = 'none';
-  };
-  svg.addEventListener('mousemove', onMove);
-  svg.addEventListener('mouseleave', onLeave);
-}
-
-function pcrRenderLegend(category, assets) {
-  const legend = pcrCategoryRefs[category.id]?.legend;
-  if (!legend) return;
-  legend.textContent = '';
-  if (!assets.length) return;
-  const faction = normalizeFaction(latestSettings?.faction);
-  const visibilitySet = pcrGetCategoryVisibility(faction, category.id);
-  for (const asset of assets) {
-    const chip = document.createElement('button');
-    chip.type = 'button';
-    chip.className = 'pcr-legend-chip';
-    const isHidden = visibilitySet.has(asset.label);
-    if (isHidden) chip.classList.add('muted');
-    const color = getAssetChartColor(asset.label);
-    const swatch = document.createElement('span');
-    swatch.className = 'pcr-legend-swatch';
-    swatch.style.background = color;
-    chip.appendChild(swatch);
-    const label = document.createElement('span');
-    label.textContent = asset.label;
-    chip.appendChild(label);
-    const count = document.createElement('span');
-    count.className = 'pcr-legend-count';
-    count.textContent = `${pcrFormatInteger(asset.productionTotal)}/${pcrFormatInteger(asset.consumptionTotal)}`;
-    chip.appendChild(count);
-    chip.title = isHidden
-      ? `Click to show ${asset.label}`
-      : `Click to hide ${asset.label}`;
-    chip.addEventListener('click', () => pcrToggleAsset(category.id, asset.label));
-    legend.appendChild(chip);
-  }
-  const toggle = document.createElement('button');
-  toggle.type = 'button';
-  toggle.className = 'pcr-legend-toggle-all';
-  const allHidden = assets.every((asset) => visibilitySet.has(asset.label));
-  toggle.textContent = allHidden ? 'Show All' : 'Hide All';
-  toggle.title = allHidden ? `Show all ${category.label} assets` : `Hide all ${category.label} assets`;
-  toggle.addEventListener('click', () => pcrSetAllAssets(category.id, assets, !allHidden));
-  legend.appendChild(toggle);
-}
-
-function pcrRenderCategory(category, assets) {
-  const refs = pcrCategoryRefs[category.id];
-  if (!refs) return;
-  if (refs.summary) {
-    refs.summary.textContent = pcrCategorySummary({ assets });
-  }
-  pcrCreateLineChart(category, latestPcrResult?.days || [], assets);
-  pcrRenderLegend(category, assets);
-}
-
-function pcrRenderEmpty(message) {
-  if (pcrFactionNote) pcrFactionNote.textContent = `Last 30 days · production ÷ consumption · ${message}`;
-  for (const category of PCR_CATEGORIES) {
-    const refs = pcrCategoryRefs[category.id];
-    if (!refs) continue;
-    if (refs.summary) refs.summary.textContent = '--';
-    if (refs.svgWrap) {
-      refs.svgWrap.textContent = '';
-      const empty = document.createElement('div');
-      empty.className = 'chart-empty';
-      empty.textContent = message;
-      refs.svgWrap.appendChild(empty);
-    }
-    if (refs.legend) refs.legend.textContent = '';
-  }
-}
-
-function renderPcrCharts(result) {
-  if (!pcrChartGrid) return;
-  latestPcrResult = result;
-  if (!result || !result.ok) {
-    pcrRenderEmpty('C4 data unavailable');
-    return;
-  }
-  setCachedFactionResult(normalizeFaction(latestSettings?.faction), 'pcr', result);
-
-  if (pcrFactionNote) {
-    const faction = normalizeFaction(latestSettings?.faction);
-    const parts = ['Last 30 days', `Faction ${faction}`, 'production ÷ consumption'];
-    if (result.productionError) parts.push(`production: ${result.productionError}`);
-    if (result.consumptionError) parts.push(`consumption: ${result.consumptionError}`);
-    pcrFactionNote.textContent = parts.join(' · ');
-  }
-
-  const buckets = pcrBucketAssetsByCategory(result);
-  for (const category of PCR_CATEGORIES) {
-    const bucket = buckets.get(category.id);
-    pcrRenderCategory(category, bucket.assets);
-  }
-}
-
-async function refreshPcrCharts() {
-  if (!pcrChartGrid) return;
-  if (!hasInfluxSettings(latestSettings || getFormPayload())) {
-    pcrRenderEmpty('Awaiting C4 data source');
-    return;
-  }
-  const faction = normalizeFaction(latestSettings?.faction);
-  const cached = getCachedFactionResult(faction, 'pcr');
-  if (cached) {
-    renderPcrCharts(cached);
-  } else {
-    pcrRenderEmpty('Loading PCR data...');
-  }
-  try {
-    const result = await api.getPcrCharts(latestSettings || getFormPayload());
-    renderPcrCharts(result);
-  } catch (error) {
-    console.error(error);
-    if (!cached) pcrRenderEmpty('C4 data unavailable');
-  }
-}
-
 /* ---- Inventory ---- */
 
 const INV_CONSUMABLE_ASSETS = Object.freeze(['Ammunition', 'Food', 'Fuel']);
 const INV_SMALL_CARD_IDS = Object.freeze(['ammunition', 'food', 'fuel']);
-const INV_WIDE_CARD_ID = 'all-assets';
+const INV_WIDE_CARD_ID = 'inv-all-assets';
 
 // Explicit per-faction starbase membership. The starbase measurement
 // in InfluxDB has no faction tag, so we derive the faction from the
@@ -4586,15 +3989,17 @@ const invAssetVisibility = new Map(); // faction -> Set<assetLabel>
 
 const invRefs = {
   starbaseSelect: null,
+  periodSelect: null,
   factionNote: null,
   smallCards: {}, // id -> { wrap, summary }
   wideCard: { wrap: null, summary: null, legend: null },
   bars: { consumables: null, other: null },
-  debugStrip: null,
 };
 let latestInventoryResult = null;
 let invSelectedStarbase = '__all__';
 let invMethod = INV_DEFAULT_METHOD;
+let invRequest = 0;
+const invPeriod = () => invRefs.periodSelect?.value || '30';
 
 // Per-faction Set of hidden asset labels. The same visibility selection
 // follows the user while they switch between "All starbases" and individual
@@ -4620,22 +4025,15 @@ function invSetStarbaseOptions(starbases, current) {
   // can't use a prefix match.
   const faction = normalizeFaction(latestSettings?.faction);
   const membership = new Set(INV_FACTION_STARBASES[faction] || []);
-  const filtered = (starbases || []).filter((sb) => membership.has(sb));
-  const optAll = document.createElement('option');
-  optAll.value = '__all__';
-  optAll.textContent = 'All starbases';
-  select.appendChild(optAll);
-  for (const sb of filtered) {
-    const opt = document.createElement('option');
-    opt.value = sb;
-    opt.textContent = sb;
-    select.appendChild(opt);
-  }
+  const filtered = api.ptrTransactions ? starbases
+    : starbases.filter(name => membership.has(name)).map(name => ({ id: name, label: name }));
+  select.replaceChildren(new Option('All starbases', '__all__'),
+    ...filtered.map(({ id, label }) => new Option(label, id)));
   // If the currently selected starbase doesn't belong to the active
   // faction (e.g. we just switched factions), fall back to __all__
   // so the dropdown shows a valid value and the cached data key
   // doesn't point at a starbase that's no longer in the list.
-  select.value = filtered.includes(current) || current === '__all__' ? current : '__all__';
+  select.value = filtered.some(({ id }) => id === current) ? current : '__all__';
   invSelectedStarbase = select.value;
 }
 
@@ -4660,7 +4058,7 @@ function invFormatAverage(n) {
 //     (N*sum(xy) - sum(x)*sum(y)) / (N*sum(x*x) - sum(x)^2)
 function invComputeAverage(asset, method) {
   const points = asset.days
-    .map((d, i) => ({ x: i, y: d.value, has: d.value > 0 }))
+    .map((d, i) => ({ x: i, y: d.value, has: Number.isFinite(d.value) }))
     .filter((p) => p.has);
   if (points.length < 2) return null;
   const firstX = points[0].x;
@@ -4692,7 +4090,7 @@ function invRenderEmpty(message) {
     if (card.wrap) {
       card.wrap.textContent = '';
       const empty = document.createElement('div');
-      empty.className = 'pcr-empty-state';
+      empty.className = 'chart-empty';
       empty.textContent = message;
       card.wrap.appendChild(empty);
     }
@@ -4701,7 +4099,7 @@ function invRenderEmpty(message) {
   if (invRefs.wideCard.wrap) {
     invRefs.wideCard.wrap.textContent = '';
     const empty = document.createElement('div');
-    empty.className = 'pcr-empty-state';
+    empty.className = 'chart-empty';
     empty.textContent = message;
     invRefs.wideCard.wrap.appendChild(empty);
   }
@@ -4709,8 +4107,7 @@ function invRenderEmpty(message) {
   if (invRefs.wideCard.legend) invRefs.wideCard.legend.textContent = '';
   if (invRefs.bars.consumables) invRefs.bars.consumables.textContent = '';
   if (invRefs.bars.other) invRefs.bars.other.textContent = '';
-  if (invRefs.factionNote) invRefs.factionNote.textContent = `Last 30 days · inventory at starbase · ${message}`;
-  if (invRefs.debugStrip) invRefs.debugStrip.textContent = `wide card: ${message} (empty state)`;
+  if (invRefs.factionNote) invRefs.factionNote.textContent = message;
 }
 
 function invRenderSmallCard(category, asset) {
@@ -4719,7 +4116,7 @@ function invRenderSmallCard(category, asset) {
   card.wrap.textContent = '';
   if (!asset) {
     const empty = document.createElement('div');
-    empty.className = 'pcr-empty-state';
+    empty.className = 'chart-empty';
     empty.textContent = 'No data';
     card.wrap.appendChild(empty);
     if (card.summary) card.summary.textContent = 'No data';
@@ -4727,63 +4124,22 @@ function invRenderSmallCard(category, asset) {
   }
   invRenderLineChart(card.wrap, asset, { strokeWidth: 3, showAxis: true, color: getAssetChartColor(asset.label) });
   if (card.summary) {
-    const last = asset.days.findLast ? asset.days.findLast((d) => d.value > 0) : [...asset.days].reverse().find((d) => d.value > 0);
+    const last = asset.days.findLast((d) => Number.isFinite(d.value));
     card.summary.textContent = last ? `${invFormatInteger(last.value)} (last)` : 'No data';
   }
 }
 
 function invRenderWideCard(assets) {
-  let wrap = invRefs.wideCard.wrap;
-  const summary = invRefs.wideCard && invRefs.wideCard.summary;
-  const dbg = invRefs.debugStrip;
-  const writeDbg = (msg) => { if (dbg) dbg.textContent = `wide card: ${msg}`; };
-  // Lazy fallback: if initInventory's getElementById returned null
-  // for some reason, try to find the element on the fly. This is the
-  // most common reason the wide card is empty.
-  if (!wrap) {
-    wrap = document.getElementById('inv-all-assets-svg-wrap')
-      || document.querySelector('[data-inv-category="all-assets"] .inv-chart-svg-wrap');
-    if (wrap) {
-      invRefs.wideCard.wrap = wrap;
-      invRefs.wideCard.summary = invRefs.wideCard.summary
-        || document.getElementById('inv-all-assets-summary');
-      invRefs.wideCard.legend = invRefs.wideCard.legend
-        || document.getElementById('inv-all-assets-legend');
-      writeDbg('wrap recovered via lazy lookup, retrying');
-      return invRenderWideCard(assets);
-    }
-    writeDbg('WRAP NULL and lazy lookup failed (element not in DOM)');
-    if (summary) summary.textContent = 'WRAP NULL';
-    return;
-  }
-  // Always-visible status: shows asset count and wrap dimensions so
-  // we can see at a glance whether the wide card is rendering.
-  const w = Math.round(wrap.clientWidth);
-  const h = Math.round(wrap.clientHeight);
-  writeDbg(`${assets.length} assets · wrap ${w}×${h}`);
-  // If the wrap hasn't been laid out yet (0×0), wait for the next
-  // animation frame and re-measure. This is the most likely cause of
-  // the "wide card is empty" bug when the panel is first shown.
-  if (w === 0 || h === 0) {
-    writeDbg(`deferring (wrap 0×0) · ${assets.length} assets`);
-    requestAnimationFrame(() => {
-      if (wrap.clientWidth > 0 && wrap.clientHeight > 0) {
-        invRenderWideCard(assets);
-      } else {
-        requestAnimationFrame(() => invRenderWideCard(assets));
-      }
-    });
-    return;
-  }
+  const { wrap, summary, legend } = invRefs.wideCard;
+  if (!wrap) return;
   wrap.textContent = '';
   if (!assets.length) {
     const empty = document.createElement('div');
-    empty.className = 'pcr-empty-state';
+    empty.className = 'chart-empty';
     empty.textContent = 'No inventory data';
     wrap.appendChild(empty);
     if (summary) summary.textContent = '0 assets';
-    if (invRefs.wideCard.legend) invRefs.wideCard.legend.textContent = '';
-    writeDbg('drawn with 0 assets (empty state shown in card)');
+    if (legend) legend.textContent = '';
     return;
   }
   invRenderLineChart(wrap, null, { strokeWidth: 3, showAxis: true, color: '#fff' }, assets);
@@ -4791,19 +4147,12 @@ function invRenderWideCard(assets) {
     summary.textContent = `${assets.length} asset${assets.length === 1 ? '' : 's'}`;
   }
   invRenderWideLegend(assets);
-  writeDbg(`${assets.length} assets · wrap ${w}×${h}`);
 }
 
 function invRenderLineChart(wrap, singleAsset, opts, multiAssets) {
   const assets = multiAssets || (singleAsset ? [singleAsset] : []);
   if (!assets.length) return;
-  // If the wrap hasn't been laid out yet (0×0), wait for the next
-  // animation frame and re-render. This handles the case where the
-  // panel was just shown and the flex layout hasn't settled.
-  if (wrap.clientWidth === 0 || wrap.clientHeight === 0) {
-    requestAnimationFrame(() => invRenderLineChart(wrap, singleAsset, opts, multiAssets));
-    return;
-  }
+  if (wrap.clientWidth === 0 || wrap.clientHeight === 0) return;
   const padding = { top: 8, right: 10, bottom: 18, left: 38 };
   const width = wrap.clientWidth;
   const height = wrap.clientHeight;
@@ -4867,9 +4216,10 @@ function invRenderLineChart(wrap, singleAsset, opts, multiAssets) {
     }
   }
 
-  // X axis day labels (every fifth day, plus first and last)
+  // Keep the date labels readable over longer periods.
+  const tickStep = Math.max(1, Math.ceil(numDays / 6));
   for (let i = 0; i < numDays; i += 1) {
-    if (i !== 0 && i !== numDays - 1 && i % 5 !== 0) continue;
+    if (i !== numDays - 1 && (i % tickStep !== 0 || (i > 0 && numDays - 1 - i < tickStep / 2))) continue;
     const x = padding.left + (numDays > 1 ? i * xStep : innerWidth / 2);
     const label = document.createElement('div');
     label.className = 'inv-axis-label';
@@ -4895,14 +4245,17 @@ function invRenderLineChart(wrap, singleAsset, opts, multiAssets) {
     const points = [];
     for (let i = 0; i < asset.days.length; i += 1) {
       const d = asset.days[i];
-      if (d.value <= 0) continue;
+      if (!Number.isFinite(d.value)) continue;
       const x = padding.left + (numDays > 1 ? i * xStep : innerWidth / 2);
       const y = padding.top + innerHeight - (d.value / maxY) * innerHeight;
-      points.push({ x, y, day: d, asset, color });
+      points.push({ x, y, day: d, asset, color, index: i });
     }
     if (points.length < 1) continue;
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    const d = points.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(2)} ${p.y.toFixed(2)}`).join(' ');
+    const d = points.map((p, idx) => {
+      const command = points[idx - 1]?.index === p.index - 1 ? 'L' : 'M';
+      return `${command} ${p.x.toFixed(2)} ${p.y.toFixed(2)}`;
+    }).join(' ');
     path.setAttribute('d', d);
     path.setAttribute('fill', 'none');
     path.setAttribute('stroke', color);
@@ -4911,7 +4264,17 @@ function invRenderLineChart(wrap, singleAsset, opts, multiAssets) {
     path.setAttribute('stroke-linejoin', 'round');
     path.setAttribute('opacity', '0.9');
     svg.appendChild(path);
-    for (const p of points) allPoints.push(p);
+    for (const [idx, p] of points.entries()) {
+      if (points[idx - 1]?.index !== p.index - 1 && points[idx + 1]?.index !== p.index + 1) {
+        const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        dot.setAttribute('cx', String(p.x));
+        dot.setAttribute('cy', String(p.y));
+        dot.setAttribute('r', '3');
+        dot.setAttribute('fill', color);
+        svg.appendChild(dot);
+      }
+      allPoints.push(p);
+    }
   }
 
   // Hover overlay: vertical guideline + tooltip. Enabled for every
@@ -5156,25 +4519,24 @@ function renderInventory(result) {
     return;
   }
 
-  // Populate the starbase selector.
   if (Array.isArray(result.starbases)) {
-    invSetStarbaseOptions(result.starbases, invSelectedStarbase);
+    invSetStarbaseOptions(result.starbases, result.starbase);
   }
   if (invRefs.factionNote) {
-    const viewLabel = result.isAggregate
-      ? `${result.faction} · all starbases`
-      : `${result.faction} · ${result.starbase}`;
-    invRefs.factionNote.textContent = `Last 30 days · ${viewLabel}`;
+    const notes = ['UTC'];
+    if (api.ptrTransactions) {
+      notes.push(result.firstObservation ? `Recorded since ${result.firstObservation.slice(0, 10)}` : 'No snapshots recorded');
+      if (result.warning) notes.push(result.warning);
+    }
+    invRefs.factionNote.textContent = notes.join(' · ');
   }
-
-  // Filter to the selected starbase if the user picked one.
-  let assets = Array.isArray(result.assets) ? result.assets : [];
-  if (invSelectedStarbase !== '__all__') {
-    // Single-starbase view: just show the result (the query already
-    // filtered down). The result.assets is per-day per-rss for the
-    // one starbase.
-    assets = assets;
-  }
+  const { start } = C4MiningCharts.miningPeriod(new Date().toISOString(), invPeriod());
+  const firstDay = new Date(start).toISOString().slice(0, 10);
+  const assets = api.ptrTransactions ? result.assets ?? [] : (result.assets ?? []).map(asset => ({
+    ...asset,
+    days: asset.days.filter(day => day.isoDate >= firstDay)
+      .map(day => ({ ...day, value: day.value > 0 ? day.value : null })),
+  })).filter(asset => asset.days.some(day => day.value !== null));
 
   // Small cards: Ammunition, Food, Fuel
   for (const id of INV_SMALL_CARD_IDS) {
@@ -5201,32 +4563,48 @@ function invSyncMethodToggle() {
   }
 }
 
-async function refreshInventory() {
+async function refreshInventory({ force = false, capture = true } = {}) {
   if (!invRefs.starbaseSelect) return;
-  if (!hasInfluxSettings(latestSettings || getFormPayload())) {
-    invRenderEmpty('Awaiting C4 data source');
+  const { faction, playerProfile } = getRefreshContext();
+  const c4 = Boolean(api.ptrTransactions);
+  const settings = latestSettings || getFormPayload();
+  const request = ++invRequest;
+  const isCurrent = () => {
+    const active = getRefreshContext();
+    return request === invRequest && active.faction === faction && active.playerProfile === playerProfile;
+  };
+  if (c4 ? !playerProfile : !hasInfluxSettings(settings)) {
+    renderInventory({ ok: false, error: c4 ? 'Configure a C4 player profile in Settings.' : 'Awaiting inventory data' });
     return;
   }
-  const faction = normalizeFaction(latestSettings?.faction);
+  const starbase = invSelectedStarbase === '__all__' ? '' : invSelectedStarbase;
+  if (c4) {
+    latestInventoryResult = null;
+    invRenderEmpty('Loading inventory…');
+    try {
+      const result = await api.getInventory({ faction, starbase, period: invPeriod(), capture, force });
+      if (isCurrent()) renderInventory(result);
+    } catch (error) {
+      if (isCurrent()) renderInventory({ ok: false, error: error.message });
+    }
+    return;
+  }
   const cacheKey = `inventory::${invSelectedStarbase}`;
   const cached = getCachedFactionResult(faction, cacheKey);
   if (cached) renderInventory(cached);
-  else invRenderEmpty('Loading inventory data...');
+  else invRenderEmpty('Loading inventory…');
   try {
-    const result = await api.getInventory({
-      ...(latestSettings || getFormPayload()),
-      starbase: invSelectedStarbase === '__all__' ? '' : invSelectedStarbase,
-    });
+    const result = await api.getInventory({ ...settings, starbase });
     setCachedFactionResult(faction, cacheKey, result);
-    renderInventory(result);
+    if (isCurrent()) renderInventory(result);
   } catch (error) {
-    console.error(error);
-    if (!cached) invRenderEmpty('C4 data unavailable');
+    if (!cached && isCurrent()) invRenderEmpty('Inventory data unavailable');
   }
 }
 
 function initInventory() {
   invRefs.starbaseSelect = document.getElementById('inv-starbase-select');
+  invRefs.periodSelect = document.getElementById('inv-period-select');
   invRefs.factionNote = document.getElementById('inv-faction-note');
   for (const id of INV_SMALL_CARD_IDS) {
     invRefs.smallCards[id] = {
@@ -5241,20 +4619,16 @@ function initInventory() {
   };
   invRefs.bars.consumables = document.getElementById('inv-bars-consumables');
   invRefs.bars.other = document.getElementById('inv-bars-other');
-  invRefs.debugStrip = document.getElementById('inv-debug-strip');
-
-  // Lightweight init status: shows which refs were set. The
-  // invRenderWideCard lazy lookup handles a missing wide-card ref
-  // at render time, so we don't need to be loud about it here.
-  if (invRefs.debugStrip) {
-    invRefs.debugStrip.textContent = `init: select=${!!invRefs.starbaseSelect} `
-      + `wide-wrap=${!!invRefs.wideCard.wrap} `
-      + `bars=${!!invRefs.bars.consumables}/${!!invRefs.bars.other}`;
-  }
-  if (invRefs.starbaseSelect) {
-    invRefs.starbaseSelect.addEventListener('change', () => {
-      invSelectedStarbase = invRefs.starbaseSelect.value || '__all__';
-      refreshInventory();
+  invRefs.starbaseSelect?.addEventListener('change', () => {
+    invSelectedStarbase = invRefs.starbaseSelect.value || '__all__';
+    void refreshInventory({ capture: false });
+  });
+  if (invRefs.periodSelect) {
+    invRefs.periodSelect.replaceChildren(...C4MiningCharts.periods.map(([id, label]) => new Option(label, id)));
+    invRefs.periodSelect.value = '30';
+    invRefs.periodSelect.addEventListener('change', () => {
+      if (api.ptrTransactions) void refreshInventory({ capture: false });
+      else if (latestInventoryResult) renderInventory(latestInventoryResult);
     });
   }
   for (const button of document.querySelectorAll('.inv-method-button')) {
@@ -10561,12 +9935,12 @@ function refreshVisibleProductionSubtab() {
   if (currentSubtab === 'consumption' && currentConsumptionSubtab === 'mining') return refreshConsMining();
   if (api.ptrTransactions && currentSubtab === 'scanning') return refreshDailySdu();
   if (api.ptrTransactions && currentSubtab === 'consumption' && currentConsumptionSubtab === 'scanning') return refreshConsScanning();
+  if (api.ptrTransactions && currentSubtab === 'inventory') return refreshInventory();
   if (!hasInfluxSettings(latestSettings || getFormPayload())) return Promise.resolve();
   if (currentSubtab === 'scanning') return latestSduResult ? Promise.resolve() : refreshDailySdu();
   if (currentSubtab === 'crafting') return latestCraftingResult ? Promise.resolve() : refreshDailyCrafting();
   if (currentSubtab === 'production') return latestProductionResult ? Promise.resolve() : refreshDailyProduction();
   if (currentSubtab === 'consumption') return refreshVisibleConsumptionIdentity();
-  if (currentSubtab === 'pct-charts') return latestPcrResult ? Promise.resolve() : refreshPcrCharts();
   if (currentSubtab === 'inventory') return latestInventoryResult ? Promise.resolve() : refreshInventory();
   return Promise.resolve();
 }
@@ -10626,7 +10000,6 @@ function refreshVisibleIdentity({ force = false } = {}) {
   if (currentSubtab === 'mining') return refreshDailyMining();
   if (currentSubtab === 'crafting') return refreshDailyCrafting({ force });
   if (currentSubtab === 'production') return refreshDailyProduction({ force });
-  if (currentSubtab === 'pct-charts') return refreshPcrCharts();
   if (currentSubtab === 'inventory') return refreshInventory();
   return Promise.resolve();
 }
@@ -10653,8 +10026,7 @@ function refreshCurrentVisibleData() {
   if (currentSubtab === 'mining') return refreshDailyMining({ force: true });
   if (currentSubtab === 'crafting') return refreshDailyCrafting({ force: true });
   if (currentSubtab === 'production') return refreshDailyProduction({ force: true });
-  if (currentSubtab === 'pct-charts') return refreshPcrCharts();
-  if (currentSubtab === 'inventory') return refreshInventory();
+  if (currentSubtab === 'inventory') return refreshInventory({ force: true });
   if (currentSubtab === 'consumption') {
     return refreshVisibleConsumptionIdentity({ force: true });
   }
@@ -10687,18 +10059,10 @@ function setActiveSubtab(subtab) {
       || (api.ptrTransactions && currentConsumptionSubtab === 'scanning')
       || hasInfluxSettings(latestSettings || getFormPayload())) refreshVisibleConsumptionIdentity();
   }
-  if (subtab === 'pct-charts') {
-    if (!latestPcrResult && hasInfluxSettings(latestSettings || getFormPayload())) {
-      refreshPcrCharts();
-    } else if (latestPcrResult) {
-      // The initial render may have happened while the panel was hidden
-      // (clientWidth was 0). Re-render now that the wrap is laid out so
-      // the HTML labels line up with the SVG.
-      renderPcrCharts(latestPcrResult);
-    }
-  }
   if (subtab === 'inventory') {
-    if (!latestInventoryResult && hasInfluxSettings(latestSettings || getFormPayload())) {
+    if (api.ptrTransactions) {
+      void refreshInventory();
+    } else if (!latestInventoryResult && hasInfluxSettings(latestSettings || getFormPayload())) {
       refreshInventory();
     } else if (latestInventoryResult) {
       // The initial render may have happened while the panel was hidden
@@ -11037,8 +10401,6 @@ factionButtons.forEach((button) => {
       if (typeof setNextRendererTelemetryTrigger === 'function') setNextRendererTelemetryTrigger('settings');
       void refreshConsTotal({ settings: nextSettings });
     }
-    const cachedPcr = getCachedFactionResult(faction, 'pcr');
-    if (cachedPcr) renderPcrCharts(cachedPcr);
 
     saveStatus.textContent = `Switching to ${clickedFaction}...`;
     try {

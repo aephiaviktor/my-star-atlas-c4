@@ -4,7 +4,8 @@ import { listCargoDefinitions } from '@aephia/atlas-kit/cargo';
 import { getClaimStakesByProfile, listClaimStakeBuildingDefinitions, listClaimStakeDefinitions } from '@aephia/atlas-kit/claim-stakes';
 import { getRecipe } from '@aephia/atlas-kit/crafting';
 import { getTerritoryRegions } from '@aephia/atlas-kit/factions';
-import { getCareerXpBudgetForProfile } from '@aephia/atlas-kit/identity';
+import { getCareerXpBudgetForProfile, getCharacterForProfile } from '@aephia/atlas-kit/identity';
+import { getStarbasePlayersByCharacter } from '@aephia/atlas-kit/starbases';
 import { getStarSystem, getCelestialBody } from '@aephia/atlas-kit/world';
 import { getScanPatterns } from '@aephia/atlas-kit/scanning';
 import { address, createSolanaRpc, getAddressEncoder, getProgramDerivedAddress, getU16Encoder } from '@solana/kit';
@@ -102,6 +103,17 @@ export function createMiningReferenceData() {
   return {
     loadResources,
     loadRegionLabels,
+    async loadStarbaseInventory(profile) {
+      const character = await getCharacterForProfile(context, address(profile), OPTIONS);
+      const starbases = await getStarbasePlayersByCharacter(context, character.address, OPTIONS);
+      return Promise.all(starbases.map(async ({ system, cargo }) => ({
+        id: system.address,
+        label: (await readSystem(system.address))?.name ?? system.address,
+        items: cargo.items.map(({ id, name, quantityRaw }) => ({
+          id, label: name, quantity: quantityRaw.toString(),
+        })),
+      })));
+    },
     async loadScanRegions() {
       const regionLabels = await loadRegionLabels();
       if (!regionLabels.size) return { regionLabels, regionByLootProfile: new Map() };
