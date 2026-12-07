@@ -1,4 +1,5 @@
-import { createSageContext, ZINK_PTR_GAME_ADDRESS } from '@aephia/atlas-kit/client';
+import { createSageContext, readMeta, ZINK_PTR_GAME_ADDRESS } from '@aephia/atlas-kit/client';
+import { preloadDefinitions } from '@aephia/atlas-kit';
 import { listCargoDefinitions } from '@aephia/atlas-kit/cargo';
 import { getClaimStakesByProfile, listClaimStakeBuildingDefinitions, listClaimStakeDefinitions } from '@aephia/atlas-kit/claim-stakes';
 import { getRecipe } from '@aephia/atlas-kit/crafting';
@@ -101,6 +102,13 @@ export function createMiningReferenceData() {
   return {
     loadResources,
     loadRegionLabels,
+    async loadClaimStakeBuildingCatalog() {
+      const loaded = await preloadDefinitions(context, ['buildings']);
+      const section = readMeta(loaded)?.sections.find(section => section.section === 'buildings');
+      if (!section) throw Error('Claim Stake building catalog version unavailable');
+      const definitions = await listClaimStakeBuildingDefinitions(context);
+      return { sequence: section.sequenceId, definitions: new Map(definitions.map(row => [row.id, row])) };
+    },
     async loadCraftingBudget(profile) {
       const budget = await memo(careerBudgets, profile, () => getCareerXpBudgetForProfile(context, profile, OPTIONS));
       if (!budget) throw Error('Could not read the Career XP Budget for this profile.');
@@ -117,6 +125,11 @@ export function createMiningReferenceData() {
       return definitions;
     },
     loadSystemGeography,
+    async loadPlanetLabels(entries) {
+      const ids = [...new Set(entries.map(row => row.planet))];
+      const bodies = await Promise.all(ids.map(readBody));
+      return Object.fromEntries(ids.map((id, index) => [id, bodies[index]?.name ?? null]));
+    },
     async loadClaimStakes(profile) {
       const stakes = await getClaimStakesByProfile(context, address(profile), OPTIONS);
       const checkedAt = new Date().toISOString();

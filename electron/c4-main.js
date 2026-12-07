@@ -60,7 +60,9 @@ if (!app.requestSingleInstanceLock()) {
       ptrSyncPromise ??= import('./c4-ptr-sync.mjs').then(({ createPtrSync }) => {
         const { PtrStore } = require('./c4-ptr-store');
         ptrStore = new PtrStore(path.join(app.getPath('userData'), 'ptr32-onchain.sqlite'));
-        return (ptrSync = createPtrSync(ptrStore));
+        return (ptrSync = createPtrSync(ptrStore, {
+          loadClaimStakeBuildingCatalog: async () => (await getReferenceData()).loadClaimStakeBuildingCatalog(),
+        }));
       }).catch(error => { ptrSyncPromise = undefined; throw error; });
       return ptrSyncPromise;
     }
@@ -136,9 +138,12 @@ if (!app.requestSingleInstanceLock()) {
       });
       const { readCraftingOutput, resolveCraftingUnits } = await import('./c4-crafting-output.mjs');
       const { collections, ...history } = report;
-      const [output, { requested, baselinePending, baselineWarning }] = await Promise.all([
+      const [output, { requested, baselinePending, baselineWarning }, processing] = await Promise.all([
         forProduction ? null : readCraftingOutput(ptrStore, profile, collections, references.loadCraftingRecipes),
         ptr.readCraftingBaseline(profile, collections),
+        forProduction ? null : ptr.readClaimStakeProcessing(profile, references.loadClaimStakeBuildingCatalog, {
+          force: options.force === true,
+        }).catch(error => ({ rows: [], warning: error.message })),
       ]);
       const baselines = resolveCraftingUnits(requested,
         await references.loadCraftingRecipes([...new Set(requested.map(row => row.recipe))]),
@@ -146,8 +151,15 @@ if (!app.requestSingleInstanceLock()) {
       const knownBaselines = new Set(baselines.map(row => row.id));
       const baselineUnavailable = collections.filter(row => row.closed !== false && !knownBaselines.has(row.id))
         .map(({ time, source, system, recipe }) => ({ time, source, system, recipe }));
-      const geography = await references.loadSystemGeography(collections);
-      return { ...history, ...output, baselines, baselineUnavailable, baselinePending, baselineWarning, geography };
+      const processingRows = processing?.rows ?? [];
+      const [geography, planets] = await Promise.all([
+        references.loadSystemGeography([...collections, ...processingRows]),
+        references.loadPlanetLabels(processingRows),
+      ]);
+      return {
+        ...history, ...output, baselines, baselineUnavailable, baselinePending, baselineWarning, geography,
+        processing: processing && { ...processing, planets },
+      };
     }
     handle('crafting:daily', async (options = {}) =>
       readCrafting(profileFor(await settings.get(), options.faction), options));

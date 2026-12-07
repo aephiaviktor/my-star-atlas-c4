@@ -1,0 +1,128 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { getBase58Decoder } from '@solana/kit';
+import { sage } from '@aephia/atlas-kit/bindings';
+import { ZINK_PTR_GAME_ADDRESS as game, ZINK_PTR_PROGRAM_ADDRESSES } from '@aephia/atlas-kit/client';
+import { createClaimStakeProcessing, exclusiveProcessingAssets, processingInterval } from '../electron/c4-claim-stake-processing.mjs';
+import { PtrStore } from '../electron/c4-ptr-store.js';
+
+const base58 = getBase58Decoder();
+const key = number => base58.decode(new Uint8Array(32).fill(number));
+const [profile, stake, body, system, other] = [1, 2, 3, 4, 5].map(key);
+const sageProgram = ZINK_PTR_PROGRAM_ADDRESSES.sage;
+const rate = (cargoId, raw) => ({ cargoId, rate: { raw } });
+const definitions = new Map([
+  [10, { resourceExtraction: [], netResourceProduction: [rate(2, 2048n), rate(326, -3000n)] }],
+  [20, { resourceExtraction: [rate(326, 6000n)], netResourceProduction: [] }],
+  [30, { resourceExtraction: [rate(2, 2048n)], netResourceProduction: [] }],
+  [40, { resourceExtraction: [], netResourceProduction: [rate(1, 200n), rate(10, -300n)] }],
+  [50, { resourceExtraction: [], netResourceProduction: [rate(0, 100n), rate(11, -150n)] }],
+  [60, { resourceExtraction: [], netResourceProduction: [rate(500, 300n), rate(11, -150n)] }],
+]);
+const blockTime = 1796626950;
+const startSlot = 73_048_900;
+
+function observation(amounts, tick) {
+  const bytes = sage.getClaimStakeInstanceEncoder().encode({
+    version: 1, owner: profile, gameId: game, celestialBodyId: body,
+    claimStakeDefinitionId: 1, claimStakeDefinitionSeqId: 1, buildingDefinitionSeqId: 35, systemSeqId: 1n,
+    lastRentClockTimestamp: tick, constructionRemaining: 0n,
+    operationalXp: { through: tick, nanoSixthsPerSecond: 0n, work: 0n },
+    constructionProgressTimestamp: tick, rentBalance: 1n, neededCrew: 1,
+    buildings: new Map([[10, 2], [20, 1], [40, 1], [50, 1], [60, 1]]), state: { __kind: 'Active' },
+    productionCore: {
+      lastTickTimestamp: tick, resourceStorage: 5000n, netResourceProduction: new Map(),
+      cargoPod: { seqId: 0, storageCost: amounts.reduce((sum, [, amount]) => sum + amount, 0n), amounts: new Map(amounts) },
+    },
+  });
+  return { pubkey: stake, account: { owner: sageProgram, data: [Buffer.from(bytes).toString('base64'), 'base64'] } };
+}
+
+test('one verified tick records Fuel, Food, and Ammunition and excludes other assets and mixed intervals', async t => {
+  const store = new PtrStore(':memory:');
+  const before = observation([[2, 121n], [1, 20n]], BigInt(blockTime - 300));
+  const settled = observation([[2, 844n], [1, 96n], [0, 55n], [500, 5n]], BigInt(blockTime));
+  const withdrawn = observation([], BigInt(blockTime + 10));
+  const mixed = observation([[2, 400n], [1, 30n]], BigInt(blockTime + 30));
+  const socket = new EventTarget();
+  socket.send = data => {
+    const { method, params } = JSON.parse(data);
+    assert.equal(method, 'programSubscribe');
+    assert.equal(params[1].commitment, 'finalized');
+    assert.deepEqual(params[1].filters[1], { memcmp: { offset: 9, bytes: profile } });
+    assert.deepEqual(params[1].filters[2], { memcmp: { offset: 41, bytes: game } });
+  };
+  socket.close = () => {};
+
+  const tick = { signature: 'settlement', slot: startSlot + 1, err: null };
+  const fetched = [];
+  let archiveDown = true;
+  const rpc = {
+    async call(method, params) {
+      if (method === 'getProgramAccounts') return { context: { slot: startSlot }, value: [before] };
+      assert.equal(method, 'getSignaturesForAddress');
+      assert.equal(params[0], stake);
+      return [
+        { signature: 'deposit', slot: startSlot + 4, err: null },
+        { signature: 'settlement-and-cargo', slot: startSlot + 3, err: null },
+        { signature: 'withdrawal', slot: startSlot + 2, err: null },
+        tick,
+      ];
+    },
+    async transactions(signatures) {
+      if (archiveDown) throw Error('Archive unavailable');
+      assert.deepEqual(signatures, [tick.signature]);
+      fetched.push(...signatures);
+      return [tick];
+    },
+  };
+  const decodeEvidence = async () => ({ decoded: { execution: 'Success', time: new Date(blockTime * 1000).toISOString(),
+    events: [{ program: sageProgram, action: 'ClaimStakesResourceProduction', instructionIndex: 1, innerIndex: null,
+      accounts: { claimStakeInstance: stake, celestialBody: body, systemAndStarbasePlayerSystem: system } }],
+  } });
+  const watcher = createClaimStakeProcessing(store, { rpc, decodeEvidence, url: 'wss://test.invalid', connect: () => socket });
+  t.after(() => { watcher.dispose(); store.close(); });
+  watcher.watch(profile);
+  socket.dispatchEvent(new Event('open'));
+  socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ id: 1, result: 88 }) }));
+  await watcher.capture(profile);
+  for (const [slot, value] of [[startSlot + 1, settled], [startSlot + 1, settled],
+    [startSlot + 2, withdrawn], [startSlot + 4, mixed]]) {
+    socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({
+      method: 'programNotification', params: { subscription: 88, result: { context: { slot }, value } },
+    }) }));
+  }
+  assert.equal(store.pendingClaimStakeIntervals(profile, 5).length, 2);
+  assert.equal(store.claimStakeObservation(profile, stake).balances[2], '400');
+  const loadCatalog = async () => ({ sequence: 35, definitions });
+  assert.equal((await watcher.read(profile, loadCatalog)).warning, 'Archive unavailable');
+  assert.equal(store.pendingClaimStakeIntervals(profile, 5).length, 1);
+
+  archiveDown = false;
+  const freshReader = createClaimStakeProcessing(store, { rpc, decodeEvidence, url: 'wss://test.invalid' });
+  assert.equal((await freshReader.read(other, loadCatalog)).rows.length, 0);
+  const report = await freshReader.read(profile, loadCatalog);
+  assert.equal(report.warning, null);
+  assert.deepEqual(new Set(report.rows.map(row => [row.id, row.planet, row.system, row.recipeName, row.quantity])), new Set([
+    ['settlement:1:outer', body, system, 'Fuel', '723'],
+    ['settlement:1:outer:1', body, system, 'Food', '76'],
+    ['settlement:1:outer:0', body, system, 'Ammunition', '55'],
+  ]));
+  assert.deepEqual(fetched, ['settlement']);
+  assert.equal(store.pendingClaimStakeIntervals(profile, 5).length, 0);
+  assert.deepEqual((await freshReader.read(profile, loadCatalog)).rows, report.rows);
+});
+
+test('attribution excludes competing sources and only uses balances present in the baseline', () => {
+  assert.deepEqual(exclusiveProcessingAssets([[10, 2], [20, 1], [40, 1], [50, 1]], definitions), new Set([2, 1, 0]));
+  assert.deepEqual(exclusiveProcessingAssets([[10, 2], [30, 1], [40, 1], [50, 1]], definitions), new Set([1, 0]));
+  assert.deepEqual(exclusiveProcessingAssets([[10, 2], [99, 1]], definitions), new Set());
+  const before = { built: true, slot: 1, tick: 100, body, systemSequence: '1', catalog: 35, buildings: [[10, 2]],
+    balances: { 0: '25', 1: '4', 2: '10' } };
+  const after = { ...before, slot: 2, tick: 110, balances: { 0: '0', 1: '30', 2: '20' } };
+  assert.deepEqual(processingInterval(before, after).increases, [[2, '10'], [1, '26']]);
+  assert.deepEqual(processingInterval({ ...before, balances: undefined, fuel: '10' }, after).increases, [[2, '10']]);
+  assert.equal(processingInterval(before, { ...after, built: false }), null);
+  assert.equal(processingInterval(before, { ...after, catalog: 36 }), null);
+  assert.equal(processingInterval(before, { ...after, buildings: [[10, 1]] }), null);
+});

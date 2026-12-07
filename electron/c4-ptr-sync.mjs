@@ -9,6 +9,7 @@ import { createScanningSync } from './c4-scanning-sync.mjs';
 import { createCraftingHistory } from './c4-crafting-history.mjs';
 import { createCraftingBaseline } from './c4-crafting-baseline.mjs';
 import { createCraftingProcessWatcher } from './c4-crafting-output.mjs';
+import { createClaimStakeProcessing } from './c4-claim-stake-processing.mjs';
 
 export const PTR_START_SLOT = 69_275_841;
 const COMMITMENT = 'finalized';
@@ -235,7 +236,7 @@ function snapshot(store, profile, recentLimit) {
   };
 }
 
-export function createPtrSync(store, { rpc = createPtrRpc() } = {}) {
+export function createPtrSync(store, { rpc = createPtrRpc(), loadClaimStakeBuildingCatalog } = {}) {
   const pending = new Map();
   const activityByProfile = new Map();
   const scanActivityByProfile = new Map();
@@ -243,6 +244,9 @@ export function createPtrSync(store, { rpc = createPtrRpc() } = {}) {
   const websocketUrl = PTR_RPC_URL.replace(/^https:/, 'wss:');
   const receiptWatcher = createScanReceiptWatcher(store, websocketUrl);
   const craftingWatcher = createCraftingProcessWatcher(store, { rpc, url: websocketUrl });
+  const claimStakeProcessing = createClaimStakeProcessing(store, {
+    rpc, url: websocketUrl, decodeEvidence, loadCatalog: loadClaimStakeBuildingCatalog,
+  });
   const syncScanning = createScanningSync(store, {
     rpc, decodeEvidence, discoverFleets, commitment: COMMITMENT, startSlot: PTR_START_SLOT, batchSize: TRANSACTION_BATCH_SIZE,
   });
@@ -338,13 +342,19 @@ export function createPtrSync(store, { rpc = createPtrRpc() } = {}) {
     captureCraftingProcesses(profile, options) {
       return craftingWatcher.capture(address(profile), options);
     },
+    async readClaimStakeProcessing(profile, loadCatalog, { force = false } = {}) {
+      const owner = address(profile);
+      if (force) await claimStakeProcessing.capture(owner, { force });
+      return claimStakeProcessing.read(owner, loadCatalog);
+    },
     watchProductionAccounts(profile) {
       const owner = profile ? address(profile) : null;
       receiptWatcher.watch(owner);
       craftingWatcher.watch(owner);
+      claimStakeProcessing.watch(owner);
     },
     scanReceiptStatus: receiptWatcher.status,
-    dispose() { receiptWatcher.dispose(); craftingWatcher.dispose(); },
+    dispose() { receiptWatcher.dispose(); craftingWatcher.dispose(); claimStakeProcessing.dispose(); },
     recentFleetRoles(profile, fleets, archivedRoles, { refresh = false, force = false } = {}) {
       const owner = address(profile);
       return refresh || force

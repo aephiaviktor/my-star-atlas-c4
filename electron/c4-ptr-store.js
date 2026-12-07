@@ -57,6 +57,18 @@ class PtrStore {
         slot INTEGER NOT NULL, observation TEXT NOT NULL,
         PRIMARY KEY (profile, process, started_at)
       );
+      CREATE TABLE IF NOT EXISTS claim_stake_observation (
+        profile TEXT NOT NULL, stake TEXT NOT NULL, observation TEXT NOT NULL,
+        PRIMARY KEY (profile, stake)
+      );
+      CREATE TABLE IF NOT EXISTS claim_stake_processing_pending (
+        profile TEXT NOT NULL, stake TEXT NOT NULL, slot INTEGER NOT NULL, interval TEXT NOT NULL,
+        PRIMARY KEY (profile, slot, stake)
+      );
+      CREATE TABLE IF NOT EXISTS claim_stake_processing_output (
+        profile TEXT NOT NULL, id TEXT NOT NULL, output TEXT NOT NULL,
+        PRIMARY KEY (profile, id)
+      );
     `);
     const fleetColumns = this.db.prepare('PRAGMA table_info(fleet)').all();
     if (!fleetColumns.some(column => column.name === 'label')) {
@@ -232,6 +244,40 @@ class PtrStore {
   craftingState(profile) {
     const row = this.db.prepare('SELECT state FROM crafting_sync WHERE profile = ?').get(profile);
     return row && JSON.parse(row.state);
+  }
+
+  claimStakeObservation(profile, stake) {
+    const row = this.db.prepare('SELECT observation FROM claim_stake_observation WHERE profile = ? AND stake = ?')
+      .get(profile, stake);
+    return row && JSON.parse(row.observation);
+  }
+
+  saveClaimStakeObservation(profile, observation, interval) {
+    this.write(() => {
+      this.db.prepare('INSERT OR REPLACE INTO claim_stake_observation VALUES (?, ?, ?)')
+        .run(profile, observation.key, JSON.stringify(observation));
+      if (interval) this.db.prepare('INSERT OR IGNORE INTO claim_stake_processing_pending VALUES (?, ?, ?, ?)')
+        .run(profile, observation.key, observation.slot, JSON.stringify(interval));
+    });
+  }
+
+  pendingClaimStakeIntervals(profile, limit) {
+    return this.db.prepare('SELECT interval FROM claim_stake_processing_pending WHERE profile = ? ORDER BY slot, stake LIMIT ?')
+      .all(profile, limit).map(row => JSON.parse(row.interval));
+  }
+
+  resolveClaimStakeInterval(profile, observation, outputs) {
+    const insert = this.db.prepare('INSERT OR IGNORE INTO claim_stake_processing_output VALUES (?, ?, ?)');
+    this.write(() => {
+      for (const output of outputs) insert.run(profile, output.id, JSON.stringify(output));
+      this.db.prepare('DELETE FROM claim_stake_processing_pending WHERE profile = ? AND stake = ? AND slot = ?')
+        .run(profile, observation.key, observation.slot);
+    });
+  }
+
+  claimStakeProcessingOutputs(profile) {
+    return this.db.prepare('SELECT output FROM claim_stake_processing_output WHERE profile = ?')
+      .all(profile).map(row => JSON.parse(row.output));
   }
 
   craftingCollections(profile) {
