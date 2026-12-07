@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { resolveCraftingUnits } from '../electron/c4-crafting-output.mjs';
 import production from '../electron/c4-production-report.js';
+import scanning from '../electron/c4-scanning-report.js';
 
-const { productionReport, summarizeProduction, sources } = production;
+const { productionReport, consumptionReport, summarizeProduction, assetOptions, sources, feeAsset } = production;
 
 test('daily Production combines matching cargo IDs and retains each source and proven location', () => {
   const baselines = resolveCraftingUnits([{
@@ -83,4 +84,39 @@ test('one unavailable source does not erase output from the others', () => {
   assert.equal(report.rows.length, 1);
   assert.equal(report.rows[0].quantity, '5');
   assert.equal(report.rows[0].region, null);
+});
+
+test('Food and Fuel each offer one output filter across crafting and processing', () => {
+  const time = '2026-12-07T04:30:00Z';
+  const report = productionReport({
+    crafting: { baselines: [
+      { time, source: 'starbase', recipe: 'starbase-food', items: [{ cargoId: 1, name: 'Food', quantity: '70' }] },
+      { time, source: 'hab', recipe: 'hab-fuel', items: [{ cargoId: 2, name: 'Fuel', quantity: '90' }] },
+    ] },
+    stakeProduction: { rows: [
+      { time, source: 'processing', recipe: 'claim-stake-food', recipeName: 'Food', cargoId: '1', quantity: '9' },
+      { time, source: 'processing', recipe: 'claim-stake-fuel', recipeName: 'Fuel', cargoId: '2', quantity: '10' },
+    ] },
+  });
+  assert.deepEqual(assetOptions(report.rows), [{ id: '1', label: 'Food' }, { id: '2', label: 'Fuel' }]);
+  const { items, total } = summarizeProduction(report.rows.filter(row => row.cargoId === '2'));
+  assert.equal(total, 100n);
+  assert.deepEqual([...items[0].sources], [['hab', 90n], ['processing', 10n]]);
+});
+
+test('Consumption retains mining returns and tracks scanning network fees by day and fleet', () => {
+  const time = '2026-12-07T04:30:00Z';
+  const scanEvents = [
+    { time, kind: 'fee', fleetAddress: 'scanner-a', lifetimeId: 'one', label: 'Scanner A', quantity: '300' },
+    { time, kind: 'fee', fleetAddress: 'scanner-a', lifetimeId: 'one', label: 'Scanner A', quantity: '200' },
+    { time, kind: 'fee', fleetAddress: 'scanner-b', lifetimeId: 'one', label: 'Scanner B', quantity: '200' },
+  ];
+  const scanReport = scanning.scanningReport({ scans: scanEvents }, '', Date.parse(time), 'launch');
+  const load = { time, resource: '2', resourceName: 'Fuel', quantity: '90', system: 'css', planet: 'asteroid', fleetName: 'Miner A' };
+  const report = consumptionReport({ scanning: scanReport, mining: { entries: [load, { ...load, quantity: '-10' }] } });
+  assert.deepEqual(report.rows.map(row => [row.cargoId, row.source, row.quantity, row.system, row.entity]), [
+    ['2', 'mining', '80', 'css', 'fleet:Miner A'],
+    [feeAsset, 'scanning', '500', null, 'fleet:Scanner A'],
+    [feeAsset, 'scanning', '200', null, 'fleet:Scanner B'],
+  ]);
 });

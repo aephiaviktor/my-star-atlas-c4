@@ -1130,19 +1130,24 @@ select:focus {
 
 #c4-crafting-controls[hidden],
 #c4-production-controls[hidden],
+#c4-consumption-overview[hidden],
+.c4-production-layout > .consumption-subtab-bar,
+.c4-production-layout > .consumption-panel,
 .c4-crafting-layout .activity-filter-bar > .activity-filter,
 .c4-production-layout .activity-filter-bar > .activity-filter {
   display: none;
 }
 
 .c4-crafting-layout .activity-filter-bar,
-.c4-production-layout .activity-filter-bar {
+.c4-production-layout .activity-filter-bar,
+.c4-scanning-filters {
   flex-wrap: wrap;
   gap: 8px 12px;
 }
 
 #c4-crafting-controls,
-#c4-production-controls {
+#c4-production-controls,
+#c4-consumption-controls {
   display: flex;
   align-items: center;
   flex: 1 1 100%;
@@ -1157,25 +1162,32 @@ select:focus {
   flex: 0 1 170px;
 }
 
-#c4-production-controls > select {
+:is(#c4-production-controls, #c4-consumption-controls) > select,
+.c4-scanning-filters > select {
   width: auto;
   min-width: 115px;
   max-width: 210px;
   flex: 1 1 135px;
 }
 
-#c4-production-controls > [data-production-filter="entity"],
-#c4-production-controls > [data-production-filter="period"] {
+.c4-scanning-filters > select {
+  min-width: 180px;
+  flex: 0 1 210px;
+}
+
+:is(#c4-production-controls, #c4-consumption-controls) > [data-production-filter="entity"],
+:is(#c4-production-controls, #c4-consumption-controls) > [data-production-filter="period"] {
   min-width: 180px;
 }
 
 #c4-crafting-controls .earnings-chart-mode-switch,
-#c4-production-controls .earnings-chart-mode-switch {
+:is(#c4-production-controls, #c4-consumption-controls) .earnings-chart-mode-switch {
   margin-left: auto;
 }
 
 .c4-crafting-layout .activity-filter-note,
-.c4-production-layout .activity-filter-note {
+.c4-production-layout .activity-filter-note,
+.c4-scanning-filters .activity-filter-note {
   flex-basis: 100%;
 }
 
@@ -1186,6 +1198,14 @@ select:focus {
 .c4-production-layout .resource-chart-bars {
   overflow: hidden;
   padding-block: 3px;
+}
+
+#c4-consumption-overview {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--content-gap, 12px);
+  min-height: 0;
 }
 
 .inventory-ledger-view-tabs {
@@ -1457,7 +1477,7 @@ select:focus {
 #c4-scan-loot-chart { grid-column: span 2; }
 #c4-scan-loot-chart .resource-card-header { flex-wrap: wrap; }
 
-.c4-scan-pattern-filter, .c4-scan-xp-legend {
+.c4-scan-xp-legend {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1466,7 +1486,12 @@ select:focus {
   color: var(--muted);
 }
 
-.c4-scan-pattern-filter select { min-width: 0; max-width: 100%; }
+.c4-scan-pattern-filter {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  margin-bottom: 8px;
+}
 .c4-scan-table { width: 100%; border-collapse: collapse; }
 .c4-scan-table th, .c4-scan-table td { padding: 6px 4px; text-align: right; }
 .c4-scan-table tr { border-bottom: 1px solid var(--border); }

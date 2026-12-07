@@ -142,22 +142,16 @@
 
         <section class="section-view active" data-section-panel="production">
           <div class="production-panel active" data-production-panel="scanning">
-            <div class="activity-filter-bar">
-              <label class="activity-filter">
-                <span>Fleet</span>
-                <select id="scanning-fleet-filter" aria-label="Filter scanning by fleet">
-                  <option value="">All Fleets</option>
-                </select>
-              </label>
-              <label class="activity-filter" id="scanning-period-control" style="display: none">
-                <span>Period</span>
-                <select id="scanning-period" aria-label="Scanning date range">
-                  <option value="launch" selected>Since PTR 3.2 launch</option>
-                  <option value="7">Last 7 days</option>
-                  <option value="14">Last 14 days</option>
-                  <option value="30">Last 30 days</option>
-                </select>
-              </label>
+            <div class="activity-filter-bar c4-scanning-filters">
+              <select id="scanning-fleet-filter" aria-label="Filter scanning by fleet">
+                <option value="">All Fleets</option>
+              </select>
+              <select id="scanning-period" aria-label="Scanning date range" hidden>
+                <option value="launch" selected>Since PTR 3.2 launch</option>
+                <option value="7">Last 7 days</option>
+                <option value="14">Last 14 days</option>
+                <option value="30">Last 30 days</option>
+              </select>
               <span id="scanning-fleet-note" class="activity-filter-note">Last 30 days</span>
             </div>
 
@@ -216,7 +210,9 @@
                     <h3 class="resource-card-title">Loot Drops per Day</h3>
                     <span id="c4-scan-drop-coverage" class="activity-filter-note"></span>
                   </div>
-                  <label class="c4-scan-pattern-filter"><span>Loot and XP pattern</span><select id="c4-scan-pattern-filter"></select></label>
+                  <select class="c4-scan-pattern-filter" id="c4-scan-pattern-filter" aria-label="Loot and XP pattern">
+                    <option value="">All patterns</option>
+                  </select>
                   <div id="c4-scan-drop-bars" class="resource-chart-bars" aria-label="Daily verified loot drops by rarity"></div>
                   <table class="c4-scan-table">
                     <thead><tr><th>Rarity</th><th>Drops</th><th>Share of known rarity</th></tr></thead>
@@ -378,7 +374,7 @@
                 <select aria-label="Region" data-production-filter="region"></select>
                 <select aria-label="System" data-production-filter="system"></select>
                 <select aria-label="Planet" data-production-filter="planet"></select>
-                <select aria-label="Recipe" data-production-filter="recipe"></select>
+                <select aria-label="Output" data-production-filter="asset"></select>
                 <select aria-label="Source" data-production-filter="source"></select>
                 <select aria-label="Fleets &amp; claim stakes" data-production-filter="entity"></select>
                 <select aria-label="History period" data-production-filter="period"></select>
@@ -421,6 +417,36 @@
           </div>
 
           <div class="production-panel" data-production-panel="consumption">
+            <section id="c4-consumption-overview" hidden>
+              <div class="activity-filter-bar">
+                <span id="consumption-overview-filter-note" class="activity-filter-note" role="status"></span>
+              </div>
+              <div class="dashboard-grid">
+                <section class="metric-card">
+                  <span class="metric-label" id="consumption-overview-avg-label">Average per Recorded Day</span>
+                  <strong id="consumption-overview-avg-value">--</strong>
+                  <small id="consumption-overview-avg-note"></small>
+                </section>
+                <section class="metric-card">
+                  <span class="metric-label" id="consumption-overview-total-label">Recorded Consumption</span>
+                  <strong id="consumption-overview-total-value">--</strong>
+                  <small id="consumption-overview-total-note"></small>
+                </section>
+                <section class="metric-card">
+                  <span class="metric-label">Top Resource</span>
+                  <strong id="consumption-overview-top-value">--</strong>
+                  <small id="consumption-overview-top-note"></small>
+                </section>
+                <section class="metric-card">
+                  <span class="metric-label">Resources</span>
+                  <strong id="consumption-overview-count-value">--</strong>
+                  <small id="consumption-overview-count-note"></small>
+                </section>
+              </div>
+              <section class="work-surface production-surface">
+                <div id="consumption-overview-chart-grid" class="crafting-chart-grid"></div>
+              </section>
+            </section>
             <div class="consumption-subtab-bar" role="tablist" aria-label="Consumption views">
               <button class="consumption-subtab-button active" type="button" data-consumption-subtab="scanning" aria-selected="true">Scanning</button>
               <button class="consumption-subtab-button" type="button" data-consumption-subtab="mining" aria-selected="false">Mining &amp; Extraction</button>

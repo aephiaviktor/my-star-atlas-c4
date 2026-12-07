@@ -7,8 +7,14 @@
     { id: 'hab', label: 'Crafting Habs' },
     { id: 'processing', label: 'Claim Stake Processing' },
   ];
+  const feeAsset = 'network-fees';
+  const consumptionSources = [
+    ...sources,
+    { id: 'cargo', label: 'Cargo' },
+    { id: 'upgrading', label: 'Upgrading' },
+  ];
 
-  function productionReport({ scanning, mining, crafting, stakeProduction, regionLabels = new Map() }) {
+  function productionReport({ scanning, mining, crafting, stakeProduction, regionLabels = new Map(), signed = false }) {
     const rows = new Map();
     const regions = new Map(regionLabels);
     const systems = new Map();
@@ -32,7 +38,7 @@
 
     function add({ date, cargoId, name, quantity, region, system, planet, source, recipe, recipeName, fleet, stake }) {
       const units = BigInt(quantity);
-      if (units <= 0n) return;
+      if (signed ? units === 0n : units <= 0n) return;
       const item = String(cargoId);
       const regionId = region ?? systems.get(system)?.region;
       const location = regionId != null && regionId !== 'unresolved' ? String(regionId) : null;
@@ -73,9 +79,33 @@
     const labels = { region: Object.fromEntries(regions), system: {}, planet: Object.fromEntries(planets) };
     for (const [id, system] of systems) labels.system[id] = system.label;
     return {
-      rows: [...rows.values()].map(row => ({ ...row, quantity: row.quantity.toString() })),
+      rows: [...rows.values()].filter(row => row.quantity !== 0n).map(row => ({ ...row, quantity: row.quantity.toString() })),
       labels,
     };
+  }
+
+  function consumptionReport({ mining, scanning }) {
+    const report = productionReport({ mining, signed: true });
+    for (const row of scanning?.dailyFees ?? []) {
+      report.rows.push({
+        date: row.isoDate, cargoId: feeAsset, name: 'Network Fees (nZINK)',
+        quantity: row.quantity, source: 'scanning', region: null, system: null, planet: null,
+        entity: 'fleet:' + row.fleetName, entityName: row.fleetName,
+      });
+    }
+    return report;
+  }
+
+  const isAssetName = name => Boolean(name) && !/^(?:Cargo|Resource) #/.test(name);
+
+  function assetOptions(rows) {
+    const entries = new Map();
+    for (const { cargoId, name } of rows) {
+      if (!entries.has(cargoId) || isAssetName(name)) {
+        entries.set(cargoId, name ?? `Cargo #${cargoId}`);
+      }
+    }
+    return [...entries].map(([id, label]) => ({ id, label }));
   }
 
   function summarizeProduction(rows) {
@@ -88,7 +118,7 @@
         name: row.name ?? `Cargo #${row.cargoId}`, total: 0n, days: new Map(), sources: new Map(),
       });
       const item = items.get(row.cargoId);
-      if (row.name && !/^(?:Cargo|Resource) #/.test(row.name)) item.name = row.name;
+      if (isAssetName(row.name)) item.name = row.name;
       item.total += units;
       item.days.set(row.date, (item.days.get(row.date) ?? 0n) + units);
       item.sources.set(row.source, (item.sources.get(row.source) ?? 0n) + units);
@@ -103,7 +133,7 @@
     };
   }
 
-  const model = { productionReport, summarizeProduction, sources };
+  const model = { productionReport, consumptionReport, summarizeProduction, assetOptions, sources, consumptionSources, feeAsset };
   if (typeof module === 'object') module.exports = model;
   else root.C4Production = model;
 })(globalThis);

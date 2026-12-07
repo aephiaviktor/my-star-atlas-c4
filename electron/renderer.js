@@ -322,7 +322,7 @@ const consUpgradingChartGrid = document.querySelector('#consumption-upgrading-ch
 const consScanningStarbaseFilter = document.querySelector('#consumption-scanning-starbase-filter');
 const consScanningPeriod = document.querySelector('#consumption-scanning-period');
 if (api.ptrTransactions) {
-  document.querySelector('#scanning-period-control').style.removeProperty('display');
+  scanningPeriod.hidden = false;
   document.querySelector('#consumption-scanning-period-control').style.removeProperty('display');
   document.querySelector('#consumption-scanning-starbase-control').style.display = 'none';
   for (const [id, label] of [
@@ -1507,6 +1507,7 @@ async function runFactionBackgroundPrefetch(generation, faction, activeSection) 
 
   for (const task of tasks) {
     if (generation !== factionPrefetchGeneration) return;
+    if (window.C4ConsumptionUI && task.key.startsWith('consumption-')) continue;
     if (task.cached()) continue;
     try {
       await task.load();
@@ -10518,6 +10519,7 @@ function refreshVisibleProductionSubtab() {
   if (currentSubtab === 'mining') return refreshDailyMining();
   if (window.C4CraftingUI && currentSubtab === 'crafting') return refreshDailyCrafting();
   if (window.C4ProductionUI && currentSubtab === 'production') return refreshDailyProduction();
+  if (window.C4ConsumptionUI && currentSubtab === 'consumption') return refreshVisibleConsumptionIdentity();
   if (currentSubtab === 'consumption' && currentConsumptionSubtab === 'mining') return refreshConsMining();
   if (api.ptrTransactions && currentSubtab === 'scanning') return refreshDailySdu();
   if (api.ptrTransactions && currentSubtab === 'consumption' && currentConsumptionSubtab === 'scanning') return refreshConsScanning();
@@ -10553,6 +10555,7 @@ function refreshVisibleFactionViews() {
 
 
 function refreshVisibleConsumptionIdentity({ force = false } = {}) {
+  if (window.C4ConsumptionUI) return window.C4ConsumptionUI.refresh({ force });
   if (currentConsumptionSubtab === 'scanning') return refreshConsScanning({ force });
   if (currentConsumptionSubtab === 'mining') return refreshConsMining({ force });
   if (currentConsumptionSubtab === 'cargo') return refreshConsCargo({ force });
@@ -10615,13 +10618,7 @@ function refreshCurrentVisibleData() {
   if (currentSubtab === 'pct-charts') return refreshPcrCharts();
   if (currentSubtab === 'inventory') return refreshInventory();
   if (currentSubtab === 'consumption') {
-    if (currentConsumptionSubtab === 'mining') return refreshConsMining({ force: true });
-    if (currentConsumptionSubtab === 'crafting') return refreshConsCrafting({ force: true });
-    if (currentConsumptionSubtab === 'upgrading') return refreshConsUpgrading({ force: true });
-    if (currentConsumptionSubtab === 'scanning') return refreshConsScanning({ force: true });
-    if (currentConsumptionSubtab === 'cargo') return refreshConsCargo({ force: true });
-    if (currentConsumptionSubtab === 'total') return refreshConsTotal({ force: true });
-    return Promise.resolve();
+    return refreshVisibleConsumptionIdentity({ force: true });
   }
   return Promise.resolve();
 }
@@ -10648,7 +10645,7 @@ function setActiveSubtab(subtab) {
     refreshDailyProduction();
   }
   if (subtab === 'consumption') {
-    if (currentConsumptionSubtab === 'mining'
+    if (window.C4ConsumptionUI || currentConsumptionSubtab === 'mining'
       || (api.ptrTransactions && currentConsumptionSubtab === 'scanning')
       || hasInfluxSettings(latestSettings || getFormPayload())) refreshVisibleConsumptionIdentity();
   }
@@ -10729,6 +10726,7 @@ async function loadInitialState() {
   if (profileName === 'C4') {
     window.enableC4CraftingUI();
     window.enableC4ProductionUI();
+    window.enableC4ProductionUI({ consumption: true });
   }
   setFormValues(settings);
   updateFactionButtons(settings);

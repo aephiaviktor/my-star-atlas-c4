@@ -41,8 +41,9 @@ function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {}
   let feeRaw = 0n, feeTransactions = 0;
   const loot = new Map();
   const dailyLoot = new Map();
+  const dailyFees = new Map();
   const selectedEvents = selectedFleet ? events.filter(({ value }) => value === selectedFleet) : events;
-  for (const { event, day } of selectedEvents) {
+  for (const { event, value, day } of selectedEvents) {
     if (!days.has(day)) days.set(day, { attempts: 0, feeRaw: 0n });
     const daily = days.get(day);
     switch (event.kind) {
@@ -79,6 +80,15 @@ function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {}
         feeRaw += amount;
         feeTransactions += 1;
         daily.feeRaw += amount;
+        if (amount > 0n) {
+          const key = JSON.stringify([day, value]);
+          const row = dailyFees.get(key) ?? {
+            isoDate: new Date(day).toISOString().slice(0, 10), fleetName: event.label || event.fleetAddress,
+            quantity: 0n,
+          };
+          row.quantity += amount;
+          dailyFees.set(key, row);
+        }
         break;
       }
     }
@@ -105,6 +115,7 @@ function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {}
     total, completed, hits, misses, recoveries, failures, verifiedReceipts,
     hitRate: hits + misses ? hits / (hits + misses) : null,
     feeRaw: feeRaw.toString(), feeTransactions,
+    dailyFees: [...dailyFees.values()].map(row => ({ ...row, quantity: row.quantity.toString() })),
     breakdowns: buildScanBreakdowns({ events: selectedEvents, xpAwards: selectedAwards, days: dailyRows, receipts, resources, patternNames }),
     dailyLoot: [...dailyLoot.values()].map(row => ({ ...row, quantity: String(row.quantity) })),
     loot: [...loot].map(([cargoId, quantity]) => ({
