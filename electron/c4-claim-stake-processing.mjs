@@ -36,6 +36,9 @@ export function decodeStakeObservation(value, slot, profile) {
   };
 }
 
+// TODO(next AtlasKit upgrade): Check whether Claim Stake settlements expose
+// gross output or actual on-site consumption. Keep historical balance deltas
+// labeled as net unless the corresponding settlements can be verified as gross.
 export function processingInterval(before, after) {
   if (!before?.built || !after.built || !Number.isSafeInteger(after.tick) ||
       after.slot <= before.slot || after.tick <= before.tick || before.body !== after.body ||
@@ -92,10 +95,22 @@ async function verifyProcessingTick(rpc, decodeEvidence, { after, previousSlot }
     if (signatures[0]?.slot > after.slot) return null;
     throw Error('Claim Stake transaction is not indexed yet');
   }
-  if (changes.length !== 1) return null;
-  const [change] = changes;
-  const [reply] = await rpc.transactions([change.signature]);
-  const { decoded } = await decodeEvidence(change, reply);
+  const replies = await rpc.transactions(changes.map(row => row.signature));
+  const ticks = [];
+  for (const [index, change] of changes.entries()) {
+    const { decoded } = await decodeEvidence(change, replies[index]);
+    const tick = processingTransaction(change, decoded, after);
+    if (!tick) return null;
+    ticks.push(tick);
+  }
+  // The balance change has no per-transaction split. Keep it only when the
+  // entire interval can be attributed to one UTC day and location.
+  const [latest] = ticks;
+  const day = latest.time.slice(0, 10);
+  return ticks.every(tick => tick.time.slice(0, 10) === day && tick.system === latest.system) ? latest : null;
+}
+
+function processingTransaction(change, decoded, after) {
   const outer = decoded.events.filter(event => event.innerIndex == null && event.program !== computeBudget);
   // A production-only transaction can settle several distinct Claim Stakes.
   if (decoded.execution !== 'Success' || !decoded.time ||

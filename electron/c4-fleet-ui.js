@@ -1,5 +1,15 @@
 // C4-only navigation placement and persistent My Fleets column controls.
-const c4FleetColumns = [['fleet','Fleet'],['ownership','Ownership'],['ships','Ships'],['requiredCrew','Required Crew'],['role','Role'],['state','State'],['account','Account'],['updated','Updated']];
+const c4FleetColumns = [
+ ['fleet', 'Fleet', fleet => fleet.label || 'Unnamed fleet'],
+ ['ownership', 'Ownership', fleet => fleet.ownership || 'Unverified'],
+ ['ships', 'Ships', fleet => fleet.shipsError ? null : (fleet.ships ?? []).reduce((total, ship) => total + BigInt(ship.amount), 0n)],
+ ['requiredCrew', 'Required Crew', fleet => c4SortableQuantity(fleet.requiredCrew)],
+ ['role', 'Role', fleet => fleet.role ?? 'Unclassified'],
+ ['state', 'State', fleet => fleet.activity],
+ ['account', 'Account', fleet => fleet.key],
+ ['updated', 'Updated', fleet => Number.isFinite(Date.parse(fleet.updatedAt)) ? Date.parse(fleet.updatedAt) : null],
+];
+const c4FleetSort = createC4TableSort();
 let c4FleetVisible;
 const c4FleetColumnKey = 'c4-fleet-columns-v4';
 try {
@@ -11,6 +21,52 @@ try {
  if (!current) c4FleetVisible.add('role');
  if (!current && !previous) c4FleetVisible.add('updated');
 } catch { c4FleetVisible = new Set(c4FleetColumns.map(column => column[0])); }
+
+function c4SortableQuantity(value) {
+ return value == null ? null : BigInt(value);
+}
+
+function createC4TableSort() {
+ let column;
+ let ascending = true;
+ const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+ return {
+  header(id, label, render, meaning = label) {
+   const heading = document.createElement('th');
+   heading.scope = 'col';
+   if (id === column) heading.setAttribute('aria-sort', ascending ? 'ascending' : 'descending');
+   const button = document.createElement('button');
+   button.type = 'button';
+   button.className = 'c4-column-sort';
+   button.dataset.sortColumn = id;
+   button.textContent = label;
+   button.title = `Sort by ${meaning}`;
+   button.addEventListener('click', () => {
+    const head = heading.closest('thead');
+    const focused = document.activeElement === button;
+    ascending = id !== column || !ascending;
+    column = id;
+    render();
+    if (focused) head.querySelector(`[data-sort-column="${id}"]`)?.focus({ preventScroll: true });
+   });
+   heading.append(button);
+   return heading;
+  },
+  rows(rows, columns, getValue) {
+   const selected = columns.find(([id]) => id === column);
+   if (!selected) return rows;
+   const valueOf = getValue(selected);
+   return rows.map(row => ({ row, value: valueOf(row) })).sort((a, b) => {
+    if (a.value == null) return b.value == null ? 0 : 1;
+    if (b.value == null) return -1;
+    const order = typeof a.value === 'string' ? collator.compare(a.value, b.value)
+     : a.value < b.value ? -1 : a.value > b.value ? 1 : 0;
+    return ascending ? order : -order;
+   }).map(({ row }) => row);
+  },
+ };
+}
+
 function createC4AccountCell(address, label) {
  const cell = createAccountCell(address);
  const copy = document.createElement('button');
@@ -35,9 +91,10 @@ function createC4AccountCell(address, label) {
 function renderC4FleetRows(fleets, emptyMessage) {
  const shown=c4FleetColumns.filter(([key])=>c4FleetVisible.has(key));
  const table=fleetTableBody.closest('table'), head=document.createElement('tr');
- for(const [,label] of shown){const th=document.createElement('th');th.textContent=label;head.append(th);}table.querySelector('thead').replaceChildren(head);
+ for (const [id, label] of shown) head.append(c4FleetSort.header(id, label, renderFleetSearch, id === 'ships' ? 'total ships' : label));
+ table.querySelector('thead').replaceChildren(head);
  fleetTableBody.replaceChildren();
- for(const fleet of fleets){const row=document.createElement('tr');for(const [key] of shown){let cell;
+ for(const fleet of c4FleetSort.rows(fleets, shown, column => column[2])){const row=document.createElement('tr');for(const [key] of shown){let cell;
   if(key==='fleet')cell=createFleetCell(fleet);
   else if(key==='ownership'){cell=document.createElement('td');const pill=document.createElement('span');pill.className='state-pill '+(fleet.ownership==='Owned'?'ready':'warning');pill.textContent=fleet.ownership||'Unverified';cell.append(pill);}
   else if(key==='account')cell=createC4AccountCell(fleet.key, 'fleet');

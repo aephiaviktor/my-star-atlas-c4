@@ -6,6 +6,7 @@ window.enableC4CraftingUI = () => {
   const recipe = controls.querySelector('#c4-crafting-recipe');
   const source = controls.querySelector('#c4-crafting-source');
   const period = controls.querySelector('#c4-crafting-period');
+  const avgLabel = panel.querySelector('#crafting-avg-label');
   const totalLabel = panel.querySelector('#crafting-total-label');
   const chartButtons = controls.querySelectorAll('[data-c4-crafting-chart]');
   const dayMs = 86_400_000;
@@ -77,6 +78,10 @@ window.enableC4CraftingUI = () => {
     }
     if (processing || !selectedSource) {
       notes.push('Claim Stake processing covers Fuel, Food, and Ammunition');
+      const firstRecorded = sourceOutputs.reduce((first, row) =>
+        row.source === 'processing' && (!first || row.time < first) ? row.time : first, null);
+      notes.push(!firstRecorded ? 'Partial Claim Stake history' :
+        `Partial Claim Stake history · first recorded ${firstRecorded.slice(0, 10)} UTC`);
       if (processingReport?.warning) notes.push('Output verification paused. Select Refresh data to retry.');
       else if (processingReport?.pending) notes.push('Verifying processing observations…');
       if (processing && processingReport?.status && processingReport.status !== 'watching') {
@@ -85,7 +90,7 @@ window.enableC4CraftingUI = () => {
     }
     craftingFilterNote.textContent = notes.join(' · ');
     craftingFilterNote.title = error ?? (processing
-      ? processingReport?.warning ?? 'Net output is measured from observed ticks without cargo transfers. Coverage starts when the app begins observing.'
+      ? processingReport?.warning ?? 'Net output is measured from finalized balance changes. Earlier balances, unobserved periods and intervals with cargo transfers can leave gaps.'
       : result?.warning ?? result?.baselineWarning ??
         'Base recipe output excludes efficiency modifiers. Values are grouped by the UTC day each job was finalized.');
 
@@ -114,12 +119,13 @@ window.enableC4CraftingUI = () => {
 
     const order = [...output].map(([id, item]) => [id, item.total]).sort(byQuantity);
     const showTotals = output.size > 0;
+    const processingOnly = processing || (hasProcessing && !hasCrafting);
+    setText(avgLabel, processingOnly ? 'Avg. per Recorded Day' : 'Daily Average');
     setText(craftingAvgValue, showTotals ? formatWholeNumber(average(total, days.size)) : '—');
     setText(craftingAvgNote, showTotals ? `Across ${days.size} UTC ${days.size === 1 ? 'day' : 'days'} with output` : 'Output per day with recorded output');
     setText(craftingTotalValue, showTotals ? formatWholeNumber(total) : '—');
-    const processingOnly = processing || (hasProcessing && !hasCrafting);
-    setText(totalLabel, processingOnly ? 'Observed Net Output' : hasProcessing ? 'Total Output' : 'Base Recipe Output');
-    setText(craftingTotalNote, processingOnly ? 'Verified Claim Stake ticks' :
+    setText(totalLabel, processingOnly ? 'Recorded Net Output' : hasProcessing ? 'Total Output' : 'Base Recipe Output');
+    setText(craftingTotalNote, processingOnly ? 'From verified Claim Stake settlements' :
       hasProcessing ? 'Base recipe output and observed net processing output' : 'Before efficiency modifiers');
     setText(craftingTopValue, order.length ? recipes.get(order[0][0]) : '—');
     setText(craftingTopNote, 'Largest output share');

@@ -3,6 +3,7 @@
   const status = document.getElementById('claim-stake-sync-status');
   const headings = body.closest('table').querySelector('thead tr');
   const storageKey = 'c4-claim-stakes-columns';
+  const sort = createC4TableSort();
   let shownIdentity;
   let replacingRows = false;
   let stakes = [];
@@ -73,7 +74,7 @@
   }
 
   const columns = [
-    ['name', 'Name', createNameCell],
+    ['name', 'Name', createNameCell, C4ClaimStakeNames.displayName],
     ['buildings', 'Buildings', stake => {
       if (!stake.buildings?.length) return createTextCell(stake.buildings ? 'None' : '—');
       const entries = stake.buildings.map(({ name, quantity }) => `${formatWholeNumber(quantity)} x ${shortBuildingName(name)}`);
@@ -81,19 +82,23 @@
       cell.classList.add('claim-stake-buildings');
       cell.title = stake.buildings.map(({ name, quantity }) => `${formatWholeNumber(quantity)} x ${name}`).join('\n');
       return cell;
-    }],
-    ['region', 'Region', stake => createTextCell(stake.regionLabel ?? (stake.region ? `Region ${stake.region}` : '—'))],
+    }, stake => stake.buildings?.reduce((total, building) => total + building.quantity, 0), 'total listed buildings'],
+    ['region', 'Region', stake => createTextCell(stake.regionLabel ?? (stake.region ? `Region ${stake.region}` : '—')),
+      stake => stake.region ?? null],
     ['planet', 'Planet', stake => {
       const cell = createTextCell(stake.planet ?? '—');
       cell.title = stake.system ?? stake.planetId;
       return cell;
-    }],
-    ['tier', 'Tier', stake => createTextCell(stake.tier ?? '—')],
-    ['crew', 'Crew', stake => createTextCell(stake.crew == null ? '—' : formatWholeNumber(stake.crew))],
-    ['fuel', 'Fuel', stake => createTextCell(capacityText(stake.fuel, stake.fuelCapacity))],
-    ['cargoCapacity', 'Cargo', stake => createTextCell(capacityText(stake.cargoUsed, stake.cargoCapacity))],
-    ['status', 'Status', stake => createTextCell(stake.status)],
-    ['account', 'Account', stake => createC4AccountCell(stake.key, 'Claim Stake')],
+    }, stake => stake.planet],
+    ['tier', 'Tier', stake => createTextCell(stake.tier ?? '—'), stake => stake.tier],
+    ['crew', 'Crew', stake => createTextCell(stake.crew == null ? '—' : formatWholeNumber(stake.crew)),
+      stake => c4SortableQuantity(stake.crew)],
+    ['fuel', 'Fuel', stake => createTextCell(capacityText(stake.fuel, stake.fuelCapacity)),
+      stake => c4SortableQuantity(stake.fuel), 'current fuel'],
+    ['cargoCapacity', 'Cargo', stake => createTextCell(capacityText(stake.cargoUsed, stake.cargoCapacity)),
+      stake => c4SortableQuantity(stake.cargoUsed), 'current cargo'],
+    ['status', 'Status', stake => createTextCell(stake.status), stake => stake.status],
+    ['account', 'Account', stake => createC4AccountCell(stake.key, 'Claim Stake'), stake => stake.key],
   ];
   let saved;
   try { saved = JSON.parse(localStorage.getItem(storageKey)); }
@@ -102,12 +107,7 @@
 
   function render() {
     const shown = columns.filter(([id]) => visible.has(id));
-    headings.replaceChildren(...shown.map(([, label]) => {
-      const heading = document.createElement('th');
-      heading.scope = 'col';
-      heading.textContent = label;
-      return heading;
-    }));
+    headings.replaceChildren(...shown.map(([id, label, , , meaning]) => sort.header(id, label, render, meaning)));
     let rows;
     if (!shown.length || !stakes.length) {
       const row = document.createElement('tr');
@@ -117,7 +117,7 @@
       row.append(cell);
       rows = [row];
     } else {
-      rows = stakes.map(stake => {
+      rows = sort.rows(stakes, shown, column => column[3]).map(stake => {
         const row = document.createElement('tr');
         row.append(...shown.map(([, , createCell]) => createCell(stake)));
         return row;

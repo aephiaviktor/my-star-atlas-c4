@@ -70,14 +70,13 @@ test('one verified tick records net extraction and supported processing separate
       ];
     },
     async transactions(signatures) {
-      if (archiveDown) throw Error('Archive unavailable');
-      assert.deepEqual(signatures, [tick.signature]);
+      if (archiveDown && signatures.includes(tick.signature)) throw Error('Archive unavailable');
       fetched.push(...signatures);
-      return [tick];
+      return signatures;
     },
   };
-  const decodeEvidence = async () => ({ decoded: { execution: 'Success', time: new Date(blockTime * 1000).toISOString(),
-    events: [{ program: sageProgram, action: 'ClaimStakesResourceProduction', instructionIndex: 1, innerIndex: null,
+  const decodeEvidence = async ({ signature }) => ({ decoded: { execution: 'Success', time: new Date(blockTime * 1000).toISOString(),
+    events: [{ program: sageProgram, action: signature === tick.signature ? 'ClaimStakesResourceProduction' : 'StartClaimStakesFleetTransfer', instructionIndex: 1, innerIndex: null,
       accounts: { claimStakeInstance: stake, celestialBody: body, systemAndStarbasePlayerSystem: system } }],
   } });
   const watcher = createClaimStakeProcessing(store, { rpc, decodeEvidence, url: 'wss://test.invalid', connect: () => socket });
@@ -109,7 +108,7 @@ test('one verified tick records net extraction and supported processing separate
     ['settlement:1:outer:0', body, system, 'processing', '0', 'Ammunition', '55'],
     ['settlement:1:outer:extraction:326', body, system, 'extraction', '326', undefined, '600'],
   ]));
-  assert.deepEqual(fetched, ['settlement']);
+  assert.deepEqual(fetched, ['deposit', 'settlement-and-cargo', 'settlement']);
   assert.equal(store.pendingClaimStakeIntervals(profile, 5).length, 0);
   assert.deepEqual((await freshReader.read(profile, loadCatalog)).rows, report.rows);
 });
@@ -143,6 +142,38 @@ test('a production batch records Fuel for the matching Claim Stake only', async 
   ]);
   assert.deepEqual(await verify([...batch, { ...production(stake, 5), action: 'StartClaimStakesFleetTransfer' }]), []);
   assert.deepEqual(await verify([...batch, production(stake, 5)]), []);
+});
+
+test('a balance interval can cover several verified settlements on the same UTC day', async () => {
+  const interval = {
+    previousSlot: startSlot,
+    after: { key: stake, body, slot: startSlot + 4, catalog: 35, buildings: [[40, 6]] },
+    increases: [[1, '1200']],
+  };
+  const signatures = [3, 1].map(offset => ({ signature: `tick-${offset}`, slot: startSlot + offset, err: null }));
+  const rpc = {
+    async call() { return signatures; },
+    async transactions(requested) {
+      assert.deepEqual(requested, signatures.map(row => row.signature));
+      return signatures;
+    },
+  };
+  const verify = (earlierTime, earlierAction = 'ClaimStakesResourceProduction') =>
+    verifyProcessingInterval(rpc, async ({ signature }) => ({
+      decoded: {
+        execution: 'Success', time: signature === 'tick-3' ? '2026-12-07T00:05:00Z' : earlierTime,
+        events: [{
+          program: sageProgram, action: signature === 'tick-3' ? 'ClaimStakesResourceProduction' : earlierAction,
+          instructionIndex: 1, innerIndex: null,
+          accounts: { claimStakeInstance: stake, celestialBody: body, systemAndStarbasePlayerSystem: system },
+        }],
+      },
+    }), interval, { sequence: 35, definitions });
+
+  const rows = await verify('2026-12-07T00:02:00Z');
+  assert.deepEqual(rows.map(row => [row.id, row.recipeName, row.quantity]), [['tick-3:1:outer:1', 'Food', '1200']]);
+  assert.deepEqual(await verify('2026-12-06T23:59:00Z'), []);
+  assert.deepEqual(await verify('2026-12-07T00:02:00Z', 'ExitClaimStakesFleetTransfer'), []);
 });
 
 test('attribution excludes competing sources and treats missing legacy balances as unknown', () => {

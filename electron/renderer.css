@@ -1435,7 +1435,8 @@ select:focus {
   white-space: nowrap;
 }
 
-.c4-scan-loot-table th button {
+.c4-scan-loot-table th button,
+.fleet-table th .c4-column-sort {
   padding: 0;
   border: 0;
   background: transparent;
@@ -1444,8 +1445,13 @@ select:focus {
   cursor: pointer;
 }
 
-.c4-scan-loot-table th[aria-sort="ascending"] button::after { content: " ▲"; }
-.c4-scan-loot-table th[aria-sort="descending"] button::after { content: " ▼"; }
+.fleet-table th .c4-column-sort { text-transform: inherit; }
+.fleet-table th .c4-column-sort:hover,
+.fleet-table th[aria-sort] .c4-column-sort { color: #22d3ee; }
+.c4-scan-loot-table th[aria-sort="ascending"] button::after,
+.fleet-table th[aria-sort="ascending"] .c4-column-sort::after { content: " ▲"; }
+.c4-scan-loot-table th[aria-sort="descending"] button::after,
+.fleet-table th[aria-sort="descending"] .c4-column-sort::after { content: " ▼"; }
 .c4-scan-loot-table td:last-child { font-variant-numeric: tabular-nums; }
 
 #c4-scan-loot-chart { grid-column: span 2; }
