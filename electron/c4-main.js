@@ -141,7 +141,7 @@ if (!app.requestSingleInstanceLock()) {
       const [output, { requested, baselinePending, baselineWarning }, processing] = await Promise.all([
         forProduction ? null : readCraftingOutput(ptrStore, profile, collections, references.loadCraftingRecipes),
         ptr.readCraftingBaseline(profile, collections),
-        forProduction ? null : ptr.readClaimStakeProcessing(profile, references.loadClaimStakeBuildingCatalog, {
+        forProduction ? null : ptr.readClaimStakeOutputs(profile, references.loadClaimStakeBuildingCatalog, {
           force: options.force === true,
         }).catch(error => ({ rows: [], warning: error.message })),
       ]);
@@ -151,14 +151,14 @@ if (!app.requestSingleInstanceLock()) {
       const knownBaselines = new Set(baselines.map(row => row.id));
       const baselineUnavailable = collections.filter(row => row.closed !== false && !knownBaselines.has(row.id))
         .map(({ time, source, system, recipe }) => ({ time, source, system, recipe }));
-      const processingRows = processing?.rows ?? [];
+      const processingRows = processing?.rows.filter(row => row.source === 'processing') ?? [];
       const [geography, planets] = await Promise.all([
         references.loadSystemGeography([...collections, ...processingRows]),
         references.loadPlanetLabels(processingRows),
       ]);
       return {
         ...history, ...output, baselines, baselineUnavailable, baselinePending, baselineWarning, geography,
-        processing: processing && { ...processing, planets },
+        processing: processing && { ...processing, rows: processingRows, planets },
       };
     }
     handle('crafting:daily', async (options = {}) =>
@@ -240,7 +240,7 @@ if (!app.requestSingleInstanceLock()) {
         ]);
         const report = await require('./c4-mining-report').miningReport(history ?? { transactions: [] }, kind, references, {
           findFleetComposition: forProduction ? undefined : entry => fleetHistory.findBeforeTransfer(faction, profile, entry),
-          claimStakes,
+          claimStakes, includeClaimStakeDeliveries: !forProduction,
         });
         report.identity = JSON.stringify(['zink-ptr', faction, profile]);
         if (warning) report.warning = history ? warning + ' ' + report.warning : warning;
@@ -292,6 +292,13 @@ if (!app.requestSingleInstanceLock()) {
     handle('sdu:daily', async (options = {}) => readScanning(profileFor(await settings.get(), options.faction), options, true));
     handle('consumption:scanning', async (options = {}) => readScanning(profileFor(await settings.get(), options.faction), options, false));
     const { productionReport } = require('./c4-production-report');
+    async function readStakeProduction(profile, force) {
+      const [ptr, references] = await Promise.all([getPtrSync(), getReferenceData()]);
+      const output = await ptr.readClaimStakeOutputs(profile, references.loadClaimStakeBuildingCatalog, { force });
+      const { resources, geography } = await references.load(output.rows);
+      return { ...output, resources, geography };
+    }
+
     let productionMiningCache;
     handle('production:daily', async (options = {}) => {
       const owner = profileFor(await settings.get(), options.faction);
@@ -308,16 +315,17 @@ if (!app.requestSingleInstanceLock()) {
         }
         return report;
       }
-      const [scanning, mining, crafting] = (await Promise.allSettled([
+      const [scanning, mining, crafting, stakeProduction] = (await Promise.allSettled([
         readScanning(owner, { ...options, fleetFilter: '', period: 'launch' }, true, true),
         miningForProduction(),
         readCrafting(owner, options, true),
+        readStakeProduction(owner.profile, options.force === true),
       ])).map(result => result.status === 'fulfilled' ? result.value : { error: String(result.reason?.message ?? result.reason) });
       const regionLabels = scanning.dailyLoot?.some(row => row.regionId != null)
         ? await getReferenceData().then(references => references.loadRegionLabels()).catch(() => undefined)
         : undefined;
       return {
-        ...productionReport({ scanning, mining, crafting, regionLabels }),
+        ...productionReport({ scanning, mining, crafting, stakeProduction, regionLabels }),
         coverage: {
           scanning: {
             error: scanning.error, importing: scanning.needsBackfill, retry: scanning.retryBackfill, recoveries: scanning.recoveries,
@@ -325,12 +333,15 @@ if (!app.requestSingleInstanceLock()) {
           },
           mining: {
             error: mining.error ?? mining.syncWarning, imported: Boolean(mining.historyCheckedAt),
-            claimStakesUnavailable: mining.claimStakes?.ok === false,
           },
           crafting: {
             error: crafting.error ?? crafting.warning ?? crafting.baselineWarning,
             importing: (crafting.needsBackfill && !crafting.warning) || (crafting.baselinePending && !crafting.baselineWarning),
             missing: crafting.baselineUnavailable?.length ?? 0,
+          },
+          stakes: {
+            warning: stakeProduction.error ?? stakeProduction.warning,
+            pending: stakeProduction.pending, status: stakeProduction.status,
           },
         },
       };

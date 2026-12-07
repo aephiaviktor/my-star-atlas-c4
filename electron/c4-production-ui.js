@@ -78,16 +78,12 @@ window.enableC4ProductionUI = () => {
       if (scan.verified < scan.recoveries) notes.push(`${scan.verified} of ${scan.recoveries} scan recovery receipts verified`);
       if (scan.error) details.push(scan.error);
     }
-    if (coverage && (!source || source === 'mining' || source === 'extraction')) {
+    if (coverage && (!source || source === 'mining')) {
       const mining = coverage.mining;
       if (mining.error) {
         notes.push('Mining history incomplete');
         details.push(mining.error);
       } else if (!mining.imported) notes.push('Select Refresh data to import fleet history');
-      if (source !== 'mining') {
-        if (mining.claimStakesUnavailable) notes.push('Claim Stake deliveries unavailable');
-        notes.push('Claim Stake deliveries exclude possible returns from recorded deposits');
-      }
     }
     if (coverage && (!source || source === 'starbase' || source === 'hab')) {
       const crafting = coverage.crafting;
@@ -99,7 +95,16 @@ window.enableC4ProductionUI = () => {
       if (crafting.importing) notes.push('Importing crafting output…');
       else if (crafting.missing) notes.push('Some crafting output quantities are unavailable');
     }
-    if (coverage && (!source || source === 'extraction')) notes.push('Historical Claim Stake processing totals unavailable');
+    if (coverage?.stakes && (!source || source === 'extraction' || source === 'processing')) {
+      const stakes = coverage.stakes;
+      notes.push('Claim Stake totals cover observed net output');
+      if (stakes.warning) {
+        notes.push('Claim Stake output verification paused');
+        details.push(stakes.warning);
+      } else if (stakes.pending) notes.push('Verifying Claim Stake output…');
+      else if (stakes.status && stakes.status !== 'watching' && source) notes.push('Waiting for finalized account updates');
+      details.push('Claim Stake totals begin with finalized balance observations. Processing covers Fuel, Food, and Ammunition.');
+    }
     productionFilterNote.textContent = notes.join(' · ');
     productionFilterNote.title = details.join('\n');
   }
@@ -142,18 +147,21 @@ window.enableC4ProductionUI = () => {
     const coverage = result.coverage;
     const partialSources = new Set();
     if (coverage?.scanning.importing || coverage?.scanning.error) partialSources.add('scanning');
-    if (coverage?.mining.error) { partialSources.add('mining'); partialSources.add('extraction'); }
+    if (coverage?.mining.error) partialSources.add('mining');
     if (coverage?.crafting.importing || coverage?.crafting.error) { partialSources.add('starbase'); partialSources.add('hab'); }
-    const incomplete = filters.source.value ? partialSources.has(filters.source.value) : partialSources.size > 0;
-    const cards = items.map(({ name, total: quantity, days, sources }, index) => chart === 'pie'
-      ? createCraftingPieCard({
+    const source = filters.source.value;
+    const incomplete = source ? partialSources.has(source) : partialSources.size > 0;
+    const cards = items.map(({ name, total: quantity, days, sources }, index) => {
+      if (chart === 'pie') return createCraftingPieCard({
         starbase: name, ariaLabel: `${name} output by source`, total: quantity, unit: 'units',
         slices: [...sources].map(([id, total]) => ({ total, label: sourceNames.get(id), color: sourceColors.get(id) })),
-      })
-      : createMiningDailyBarCard({
+      });
+      const partial = incomplete || sources.has('extraction') || sources.has('processing');
+      return createMiningDailyBarCard({
         resource: name, total: quantity, periodLabel: label,
-        days: dates.map(date => ({ label: date + ' UTC', value: days.get(date) ?? (incomplete ? null : 0n), incomplete })),
-      }, index));
+        days: dates.map(date => ({ label: date + ' UTC', value: days.get(date) ?? (partial ? null : 0n), incomplete: partial })),
+      }, index);
+    });
     productionChartGrid.append(...cards);
   }
 
@@ -186,7 +194,7 @@ window.enableC4ProductionUI = () => {
       if (!isCurrent()) return;
       if (!response || response.error) throw Error(response?.error ?? 'Production history is unavailable.');
       result = response;
-      continueImport = result.coverage?.scanning.importing || result.coverage?.crafting.importing;
+      continueImport = result.coverage?.scanning.importing || result.coverage?.crafting.importing || result.coverage?.stakes?.pending;
     } catch (failure) {
       if (isCurrent()) error = failure.message;
     } finally {

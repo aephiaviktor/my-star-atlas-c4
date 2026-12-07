@@ -275,7 +275,7 @@ class PtrStore {
     });
   }
 
-  claimStakeProcessingOutputs(profile) {
+  claimStakeOutputs(profile) {
     return this.db.prepare('SELECT output FROM claim_stake_processing_output WHERE profile = ?')
       .all(profile).map(row => JSON.parse(row.output));
   }

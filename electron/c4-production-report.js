@@ -1,18 +1,19 @@
 (function (root) {
   const sources = [
     { id: 'scanning', label: 'Scanning' },
-    { id: 'mining', label: 'Fleet mining' },
-    { id: 'extraction', label: 'Claim Stake deliveries' },
+    { id: 'mining', label: 'Mining' },
+    { id: 'extraction', label: 'Claim Stake Extracting' },
     { id: 'starbase', label: 'Starbase Crafting' },
     { id: 'hab', label: 'Crafting Habs' },
+    { id: 'processing', label: 'Claim Stake Processing' },
   ];
 
-  function productionReport({ scanning, mining, crafting, regionLabels = new Map() }) {
+  function productionReport({ scanning, mining, crafting, stakeProduction, regionLabels = new Map() }) {
     const rows = new Map();
     const regions = new Map(regionLabels);
     const systems = new Map();
     const planets = new Map();
-    for (const geography of [mining?.geography, crafting?.geography]) {
+    for (const geography of [mining?.geography, crafting?.geography, stakeProduction?.geography]) {
       for (const { id, label } of geography?.regions ?? []) regions.set(id, label);
       for (const system of geography?.systems ?? []) systems.set(system.id, system);
       for (const planet of geography?.planets ?? []) planets.set(planet.id, planet.label);
@@ -21,9 +22,11 @@
     for (const stake of mining?.claimStakes?.stakes ?? []) {
       stakes.set(stake.key, stake);
       if (stake.region && stake.regionLabel) regions.set(stake.region, stake.regionLabel);
-      if (stake.systemId && stake.system) systems.set(stake.systemId, {
-        id: stake.systemId, label: stake.system, region: stake.region,
-      });
+      if (stake.systemId && stake.system) {
+        systems.set(stake.systemId, {
+          id: stake.systemId, label: stake.system, region: stake.region ?? systems.get(stake.systemId)?.region,
+        });
+      }
       if (stake.planetId && stake.planet) planets.set(stake.planetId, stake.planet);
     }
 
@@ -55,21 +58,17 @@
       quantity: row.quantity, system: row.system, planet: row.planet, source: 'mining',
       fleet: row.fleetName || row.fleetAddress,
     });
-    for (const row of mining?.claimStakeDeliveries ?? []) {
-      const stake = stakes.get(row.claimStake);
-      if (!stake) continue;
-      add({
-        date: new Date(row.time).toISOString().slice(0, 10), cargoId: row.resource, name: row.resourceName,
-        quantity: row.netQuantity, region: stake.region, system: stake.systemId, planet: stake.planetId,
-        source: 'extraction', stake: stake.key,
-      });
-    }
     for (const row of crafting?.baselines ?? []) {
       const date = new Date(row.time).toISOString().slice(0, 10);
       for (const item of row.items) add({
         ...item, date, system: row.system, source: row.source, recipe: row.recipe, recipeName: row.recipeName,
       });
     }
+    for (const row of stakeProduction?.rows ?? []) add({
+      ...row,
+      date: new Date(row.time).toISOString().slice(0, 10),
+      name: row.recipeName ?? stakeProduction.resources?.[row.cargoId],
+    });
 
     const labels = { region: Object.fromEntries(regions), system: {}, planet: Object.fromEntries(planets) };
     for (const [id, system] of systems) labels.system[id] = system.label;

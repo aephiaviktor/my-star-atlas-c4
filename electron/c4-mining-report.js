@@ -3,7 +3,7 @@ const { accountClaimStakeDeliveries } = require('./c4-claim-stake-deliveries');
 const { miningPeriod } = require('./c4-mining-charts');
 
 async function miningReport(history, kind, references, {
-  now = Date.now(), findFleetComposition = () => null, claimStakes,
+  now = Date.now(), findFleetComposition = () => null, claimStakes, includeClaimStakeDeliveries = true,
 } = {}) {
   const ledger = accountMining(history.transactions);
   const checkedAt = new Date(now).toISOString();
@@ -12,7 +12,7 @@ async function miningReport(history, kind, references, {
   const available = ledger.entries.filter(entry => entry.kind === kind && inPeriod(entry));
   const stakes = new Map((claimStakes?.stakes ?? []).map(stake => [stake.key, stake]));
   const deliveries = [];
-  if (kind === 'production' && stakes.size) {
+  if (kind === 'production' && includeClaimStakeDeliveries && stakes.size) {
     for (const entry of accountClaimStakeDeliveries(history.transactions)) {
       const stake = stakes.get(entry.claimStake);
       if (stake && inPeriod(entry)) deliveries.push({

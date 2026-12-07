@@ -986,7 +986,8 @@ select:focus {
   overflow: hidden;
 }
 
-.section-view[data-section-panel="fleet"].active {
+.section-view[data-section-panel="fleet"].active,
+.section-view[data-section-panel="claim-stakes"].active {
   display: flex;
   flex: 1 1 auto;
   min-height: 0;

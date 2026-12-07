@@ -31,8 +31,8 @@ export function decodeStakeObservation(value, slot, profile) {
     tick: Number(production.lastTickTimestamp),
     built: stake.state.__kind === 'Active' && stake.constructionRemaining === 0n,
     buildings: [...stake.buildings].filter(([, quantity]) => quantity > 0).sort((a, b) => a[0] - b[0]),
-    balances: Object.fromEntries([...processingAssets.keys()].map(id =>
-      [id, String(production.cargoPod.amounts.get(id) ?? 0n)])),
+    balances: Object.fromEntries([...production.cargoPod.amounts].map(([id, quantity]) => [id, String(quantity)])),
+    fullBalances: true,
   };
 }
 
@@ -42,34 +42,40 @@ export function processingInterval(before, after) {
       before.systemSequence !== after.systemSequence || before.catalog !== after.catalog ||
       JSON.stringify(before.buildings) !== JSON.stringify(after.buildings)) return null;
   const increases = [];
-  for (const id of processingAssets.keys()) {
-    // Fuel-only snapshots can still serve as the baseline for Fuel.
-    const previous = before.balances?.[id] ?? (id === fuel ? before.fuel : undefined);
+  for (const [id, amount] of Object.entries(after.balances)) {
+    // Older snapshots only observed processing assets.
+    const previous = before.balances?.[id] ?? (id === String(fuel) ? before.fuel : undefined)
+      ?? (before.fullBalances ? '0' : undefined);
     if (previous === undefined) continue;
-    const quantity = BigInt(after.balances[id]) - BigInt(previous);
-    if (quantity > 0n) increases.push([id, String(quantity)]);
+    const quantity = BigInt(amount) - BigInt(previous);
+    if (quantity > 0n) increases.push([Number(id), String(quantity)]);
   }
   return increases.length ? { after, previousSlot: before.slot, increases } : null;
 }
 
-export function exclusiveProcessingAssets(buildings, definitions) {
+export function claimStakeOutputSources(buildings, definitions) {
+  const extracted = new Set();
   const processed = new Set();
   const otherSources = new Set();
   for (const [id] of buildings) {
     const definition = definitions.get(id);
-    if (!definition) return new Set();
+    if (!definition) return new Map();
     const processesInputs = definition.netResourceProduction.some(row => row.rate.raw < 0n);
     for (const row of definition.resourceExtraction) {
-      if (row.rate.raw > 0n && processingAssets.has(row.cargoId)) otherSources.add(row.cargoId);
+      if (row.rate.raw > 0n) extracted.add(row.cargoId);
     }
     for (const row of definition.netResourceProduction) {
-      if (row.rate.raw > 0n && processingAssets.has(row.cargoId)) {
-        (processesInputs ? processed : otherSources).add(row.cargoId);
-      }
+      if (row.rate.raw > 0n) (processesInputs ? processed : otherSources).add(row.cargoId);
     }
   }
-  for (const id of otherSources) processed.delete(id);
-  return processed;
+  const sources = new Map();
+  for (const id of extracted) {
+    if (!processed.has(id) && !otherSources.has(id)) sources.set(id, 'extraction');
+  }
+  for (const id of processed) {
+    if (processingAssets.has(id) && !extracted.has(id) && !otherSources.has(id)) sources.set(id, 'processing');
+  }
+  return sources;
 }
 
 async function verifyProcessingTick(rpc, decodeEvidence, { after, previousSlot }) {
@@ -91,30 +97,35 @@ async function verifyProcessingTick(rpc, decodeEvidence, { after, previousSlot }
   const [reply] = await rpc.transactions([change.signature]);
   const { decoded } = await decodeEvidence(change, reply);
   const outer = decoded.events.filter(event => event.innerIndex == null && event.program !== computeBudget);
-  const action = outer[0];
-  if (decoded.execution !== 'Success' || !decoded.time || outer.length !== 1 ||
-      action.action !== 'ClaimStakesResourceProduction' || action.accounts.claimStakeInstance !== after.key ||
-      action.accounts.celestialBody !== after.body) return null;
+  // A production-only transaction can settle several distinct Claim Stakes.
+  if (decoded.execution !== 'Success' || !decoded.time ||
+      outer.some(event => event.program !== program || event.action !== 'ClaimStakesResourceProduction' ||
+        !event.accounts?.claimStakeInstance)) return null;
+  const [action, duplicate] = outer.filter(event => event.accounts.claimStakeInstance === after.key);
+  if (!action || duplicate || action.accounts.celestialBody !== after.body) return null;
   return {
     id: `${change.signature}:${action.instructionIndex}:outer`,
-    signature: change.signature, slot: change.slot, time: decoded.time, source: 'processing',
+    signature: change.signature, slot: change.slot, time: decoded.time,
     stake: after.key, planet: after.body, system: action.accounts.systemAndStarbasePlayerSystem,
   };
 }
 
 export async function verifyProcessingInterval(rpc, decodeEvidence, interval, { sequence, definitions }) {
   if (interval.after.catalog !== sequence) return [];
-  const exclusiveOutputs = exclusiveProcessingAssets(interval.after.buildings, definitions);
+  const exclusiveOutputs = claimStakeOutputSources(interval.after.buildings, definitions);
   const increases = (interval.increases ?? [[fuel, interval.quantity]]).filter(([id]) => exclusiveOutputs.has(id));
   if (!increases.length) return [];
   const tick = await verifyProcessingTick(rpc, decodeEvidence, interval);
   if (!tick) return [];
-  return increases.map(([id, quantity]) => ({
-    ...tick,
-    // Keep Fuel's existing ID so replays still deduplicate the original pilot rows.
-    id: id === fuel ? tick.id : `${tick.id}:${id}`,
-    cargoId: String(id), ...processingAssets.get(id), quantity,
-  }));
+  return increases.map(([id, quantity]) => {
+    const source = exclusiveOutputs.get(id);
+    return {
+      ...tick,
+      // Keep existing processing IDs to deduplicate older Fuel, Food and Ammunition rows.
+      id: source === 'extraction' ? `${tick.id}:extraction:${id}` : id === fuel ? tick.id : `${tick.id}:${id}`,
+      source, cargoId: String(id), ...(source === 'processing' && processingAssets.get(id)), quantity,
+    };
+  });
 }
 
 export function createClaimStakeProcessing(store, { rpc, url, decodeEvidence, connect, loadCatalog: backgroundCatalog }) {
@@ -199,7 +210,7 @@ export function createClaimStakeProcessing(store, { rpc, url, decodeEvidence, co
     async read(owner, loadCatalog) {
       const { remaining, warning } = await verifyPending(owner, loadCatalog);
       return {
-        rows: disposed ? [] : store.claimStakeProcessingOutputs(owner),
+        rows: disposed ? [] : store.claimStakeOutputs(owner),
         pending: remaining && !warning,
         status: watcher.status(),
         warning,

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { resolveCraftingUnits } from '../electron/c4-crafting-output.mjs';
 import production from '../electron/c4-production-report.js';
 
-const { productionReport, summarizeProduction } = production;
+const { productionReport, summarizeProduction, sources } = production;
 
 test('daily Production combines matching cargo IDs and retains each source and proven location', () => {
   const baselines = resolveCraftingUnits([{
@@ -34,29 +34,41 @@ test('daily Production combines matching cargo IDs and retains each source and p
       entries: [entry],
       claimStakes: { stakes: [{ key: 'stake', name: 'Stake', systemId: 'css', planetId: 'planet', planet: 'Planet' }] },
       claimStakeDeliveries: [
-        { ...entry, claimStake: 'stake', quantity: '10', netQuantity: '4' },
-        { ...entry, claimStake: 'stake', quantity: '9', netQuantity: '0' },
+        { ...entry, claimStake: 'stake', quantity: '10', netQuantity: '7' },
       ],
     },
     crafting: { baselines },
+    stakeProduction: {
+      resources: { 311: 'Iron Ore' },
+      geography: { planets: [{ id: 'sila', label: 'Sila' }] },
+      rows: [
+        { time: entry.time, cargoId: '311', quantity: '4', source: 'extraction', system: 'css', planet: 'planet', stake: 'stake' },
+        { time: '2026-12-06T04:30:00Z', cargoId: '2', quantity: '48', source: 'processing', system: 'css', planet: 'sila',
+          stake: 'historic-stake', recipe: 'claim-stake-fuel', recipeName: 'Fuel' },
+      ],
+    },
   });
   const { items, activeDays, total } = summarizeProduction(report.rows);
   assert.equal(activeDays, 2);
-  assert.equal(total, 9007199254741008n);
+  assert.equal(total, 9007199254741056n);
   assert.deepEqual(items.map(item => [item.name, item.total]), [
-    ['Iron Ore', 9007199254741006n], ['Copper Ore', 2n],
+    ['Iron Ore', 9007199254741006n], ['Fuel', 48n], ['Copper Ore', 2n],
   ]);
   assert.deepEqual([...items[0].days], [['2026-12-06', 9n], ['2026-12-05', 9007199254740997n]]);
-  assert.deepEqual([...items[0].sources], [['scanning', 3n], ['mining', 9007199254740993n], ['extraction', 4n], ['hab', 6n]]);
+  assert.deepEqual([...items[0].sources], [['scanning', 3n], ['mining', 9007199254740993n], ['hab', 6n], ['extraction', 4n]]);
   assert.deepEqual(report.rows.map(row => [row.source, row.region, row.system, row.planet, row.recipe, row.entity]), [
     ['scanning', '10', null, null, null, 'fleet:SF-01'],
     ['mining', '1', 'css', 'asteroid', null, 'fleet:MF-01'],
+    ['hab', '1', 'css', null, 'recipe', null],
+    ['hab', '1', 'css', null, 'recipe', null],
     ['extraction', '1', 'css', 'planet', null, 'stake:stake'],
-    ['hab', '1', 'css', null, 'recipe', null],
-    ['hab', '1', 'css', null, 'recipe', null],
+    ['processing', '1', 'css', 'sila', 'claim-stake-fuel', 'stake:historic-stake'],
   ]);
   assert.equal(report.labels.region['10'], '10 - Arcoval');
   assert.equal(report.labels.planet.planet, 'Planet');
+  assert.equal(report.labels.planet.sila, 'Sila');
+  assert.deepEqual(sources.map(source => source.label),
+    ['Scanning', 'Mining', 'Claim Stake Extracting', 'Starbase Crafting', 'Crafting Habs', 'Claim Stake Processing']);
 });
 
 test('one unavailable source does not erase output from the others', () => {

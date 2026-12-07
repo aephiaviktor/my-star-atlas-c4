@@ -342,7 +342,7 @@ export function createPtrSync(store, { rpc = createPtrRpc(), loadClaimStakeBuild
     captureCraftingProcesses(profile, options) {
       return craftingWatcher.capture(address(profile), options);
     },
-    async readClaimStakeProcessing(profile, loadCatalog, { force = false } = {}) {
+    async readClaimStakeOutputs(profile, loadCatalog, { force = false } = {}) {
       const owner = address(profile);
       if (force) await claimStakeProcessing.capture(owner, { force });
       return claimStakeProcessing.read(owner, loadCatalog);

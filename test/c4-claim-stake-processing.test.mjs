@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { getBase58Decoder } from '@solana/kit';
 import { sage } from '@aephia/atlas-kit/bindings';
 import { ZINK_PTR_GAME_ADDRESS as game, ZINK_PTR_PROGRAM_ADDRESSES } from '@aephia/atlas-kit/client';
-import { createClaimStakeProcessing, exclusiveProcessingAssets, processingInterval } from '../electron/c4-claim-stake-processing.mjs';
+import { createClaimStakeProcessing, claimStakeOutputSources, processingInterval, verifyProcessingInterval } from '../electron/c4-claim-stake-processing.mjs';
 import { PtrStore } from '../electron/c4-ptr-store.js';
 
 const base58 = getBase58Decoder();
@@ -38,10 +38,10 @@ function observation(amounts, tick) {
   return { pubkey: stake, account: { owner: sageProgram, data: [Buffer.from(bytes).toString('base64'), 'base64'] } };
 }
 
-test('one verified tick records Fuel, Food, and Ammunition and excludes other assets and mixed intervals', async t => {
+test('one verified tick records net extraction and supported processing separately', async t => {
   const store = new PtrStore(':memory:');
   const before = observation([[2, 121n], [1, 20n]], BigInt(blockTime - 300));
-  const settled = observation([[2, 844n], [1, 96n], [0, 55n], [500, 5n]], BigInt(blockTime));
+  const settled = observation([[2, 844n], [1, 96n], [0, 55n], [326, 600n], [500, 5n]], BigInt(blockTime));
   const withdrawn = observation([], BigInt(blockTime + 10));
   const mixed = observation([[2, 400n], [1, 30n]], BigInt(blockTime + 30));
   const socket = new EventTarget();
@@ -103,24 +103,59 @@ test('one verified tick records Fuel, Food, and Ammunition and excludes other as
   assert.equal((await freshReader.read(other, loadCatalog)).rows.length, 0);
   const report = await freshReader.read(profile, loadCatalog);
   assert.equal(report.warning, null);
-  assert.deepEqual(new Set(report.rows.map(row => [row.id, row.planet, row.system, row.recipeName, row.quantity])), new Set([
-    ['settlement:1:outer', body, system, 'Fuel', '723'],
-    ['settlement:1:outer:1', body, system, 'Food', '76'],
-    ['settlement:1:outer:0', body, system, 'Ammunition', '55'],
+  assert.deepEqual(new Set(report.rows.map(row => [row.id, row.planet, row.system, row.source, row.cargoId, row.recipeName, row.quantity])), new Set([
+    ['settlement:1:outer', body, system, 'processing', '2', 'Fuel', '723'],
+    ['settlement:1:outer:1', body, system, 'processing', '1', 'Food', '76'],
+    ['settlement:1:outer:0', body, system, 'processing', '0', 'Ammunition', '55'],
+    ['settlement:1:outer:extraction:326', body, system, 'extraction', '326', undefined, '600'],
   ]));
   assert.deepEqual(fetched, ['settlement']);
   assert.equal(store.pendingClaimStakeIntervals(profile, 5).length, 0);
   assert.deepEqual((await freshReader.read(profile, loadCatalog)).rows, report.rows);
 });
 
-test('attribution excludes competing sources and only uses balances present in the baseline', () => {
-  assert.deepEqual(exclusiveProcessingAssets([[10, 2], [20, 1], [40, 1], [50, 1]], definitions), new Set([2, 1, 0]));
-  assert.deepEqual(exclusiveProcessingAssets([[10, 2], [30, 1], [40, 1], [50, 1]], definitions), new Set([1, 0]));
-  assert.deepEqual(exclusiveProcessingAssets([[10, 2], [99, 1]], definitions), new Set());
+test('a production batch records Fuel for the matching Claim Stake only', async () => {
+  const interval = {
+    previousSlot: startSlot,
+    after: { key: stake, body, slot: startSlot + 1, catalog: 35, buildings: [[10, 2]] },
+    increases: [[2, '48']],
+  };
+  const change = { signature: 'batch', slot: startSlot + 1, err: null };
+  const rpc = {
+    async call() { return [change]; },
+    async transactions() { return [change]; },
+  };
+  const production = (account, instructionIndex) => ({
+    program: sageProgram,
+    action: 'ClaimStakesResourceProduction',
+    instructionIndex,
+    innerIndex: null,
+    accounts: { claimStakeInstance: account, celestialBody: body, systemAndStarbasePlayerSystem: system },
+  });
+  const batch = [production(other, 1), production(key(6), 2), production(stake, 3), production(key(7), 4)];
+  const verify = events => verifyProcessingInterval(rpc, async () => ({
+    decoded: { execution: 'Success', time: new Date(blockTime * 1000).toISOString(), events },
+  }), interval, { sequence: 35, definitions });
+
+  const rows = await verify(batch);
+  assert.deepEqual(rows.map(row => [row.id, row.stake, row.recipeName, row.quantity]), [
+    ['batch:3:outer', stake, 'Fuel', '48'],
+  ]);
+  assert.deepEqual(await verify([...batch, { ...production(stake, 5), action: 'StartClaimStakesFleetTransfer' }]), []);
+  assert.deepEqual(await verify([...batch, production(stake, 5)]), []);
+});
+
+test('attribution excludes competing sources and treats missing legacy balances as unknown', () => {
+  assert.deepEqual(claimStakeOutputSources([[10, 2], [20, 1], [40, 1], [50, 1]], definitions),
+    new Map([[326, 'extraction'], [2, 'processing'], [1, 'processing'], [0, 'processing']]));
+  assert.deepEqual(claimStakeOutputSources([[10, 2], [30, 1], [40, 1], [50, 1]], definitions),
+    new Map([[1, 'processing'], [0, 'processing']]));
+  assert.deepEqual(claimStakeOutputSources([[10, 2], [99, 1]], definitions), new Map());
   const before = { built: true, slot: 1, tick: 100, body, systemSequence: '1', catalog: 35, buildings: [[10, 2]],
     balances: { 0: '25', 1: '4', 2: '10' } };
-  const after = { ...before, slot: 2, tick: 110, balances: { 0: '0', 1: '30', 2: '20' } };
-  assert.deepEqual(processingInterval(before, after).increases, [[2, '10'], [1, '26']]);
+  const after = { ...before, slot: 2, tick: 110, balances: { 0: '0', 1: '30', 2: '20', 326: '600' } };
+  assert.deepEqual(processingInterval(before, after).increases, [[1, '26'], [2, '10']]);
+  assert.deepEqual(processingInterval({ ...before, fullBalances: true }, after).increases, [[1, '26'], [2, '10'], [326, '600']]);
   assert.deepEqual(processingInterval({ ...before, balances: undefined, fuel: '10' }, after).increases, [[2, '10']]);
   assert.equal(processingInterval(before, { ...after, built: false }), null);
   assert.equal(processingInterval(before, { ...after, catalog: 36 }), null);
