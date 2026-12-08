@@ -2,7 +2,7 @@ import { getBase58Decoder } from '@solana/kit';
 import { sage } from '@aephia/atlas-kit/bindings';
 import { ZINK_PTR_GAME_ADDRESS as game, ZINK_PTR_PROGRAM_ADDRESSES } from '@aephia/atlas-kit/client';
 import { createFinalizedAccountWatcher } from './c4-finalized-account-watcher.mjs';
-import { miningTravelSite, projectFleetFuel } from './c4-fleet-activity.js';
+import { fleetConsumptionSource, miningTravelSite, projectFleetFuel } from './c4-fleet-activity.js';
 
 const program = ZINK_PTR_PROGRAM_ADDRESSES.sage;
 const computeBudget = 'ComputeBudget111111111111111111111111111111';
@@ -16,6 +16,12 @@ const transitions = new Set([...docking, 'TheOneFleetStateHandler']);
 const arrival = new Set(['IdleToDocked', 'TheOneFleetStateHandler']);
 const miningStates = new Set(['MineAsteroid', 'MiningSession']);
 const stopMining = 'StopMiningAsteroid';
+const attack = new Set(['AttackFleet', 'AttackStarbase']);
+const fieldRepair = new Set(['RepairIdleFleet', 'RepairStarbase']);
+const dockedRepair = 'RepairDockedFleet';
+const maintenanceTransfers = new Set(['StartClaimStakesFleetTransfer', 'ExitClaimStakesFleetTransfer']);
+// Cargo IDs in the configured PTR Game's Resources.
+const repairKitId = 3;
 const contribute = 'ContributeToStarbaseUpgrade';
 const install = 'InstallStarbaseUpgradeResource';
 
@@ -26,10 +32,15 @@ const accountTypes = {
     snapshot(fleet, owner) {
       if (fleet.ownerProfile !== owner || fleet.gameId !== game || fleet.npcFactionId !== 0 ||
           fleet.fuelTank.cargoId !== 2) return null;
+      const fleetName = fleet.fleetLabel.replace(/\0+$/, '').trim();
       return {
         fuel: String(fleet.fuelTank.amount), state: fleet.state.__kind,
-        fleetName: fleet.fleetLabel.replace(/\0+$/, '').trim(),
+        fleetName,
         ...(miningStates.has(fleet.state.__kind) && { asteroid: fleet.state.fields[0].asteroid }),
+        ...(fleetConsumptionSource(fleetName) === 'combat' && {
+          ...(fleet.ammoBank.cargoId === 0 && { ammo: String(fleet.ammoBank.amount) }),
+          repairKits: String(fleet.cargoHold.amounts.get(repairKitId) ?? 0n),
+        }),
       };
     },
   },
@@ -49,16 +60,34 @@ const accountTypes = {
 export function activityInterval(before, after) {
   if (!before || after.slot <= before.slot) return null;
   if (after.source === 'cargo') {
-    const quantity = BigInt(before.fuel) - BigInt(after.fuel);
+    const quantity = balanceDrop(before.fuel, after.fuel);
     if (miningStates.has(before.state) && !miningStates.has(after.state) && before.asteroid) {
       return { previousSlot: before.slot, after, quantity: String(quantity), asteroid: before.asteroid };
+    }
+    const namedSource = fleetConsumptionSource(after.fleetName);
+    if (namedSource) {
+      const ammo = balanceDrop(before.ammo, after.ammo);
+      const repairKits = balanceDrop(before.repairKits, after.repairKits);
+      if (quantity === 0n && ammo === 0n && repairKits === 0n && before.state === after.state) return null;
+      return {
+        previousSlot: before.slot, previousState: before.state, after, quantity: String(quantity),
+        ...(before.ammo != null && after.ammo != null && { ammo: String(ammo) }),
+        ...(before.repairKits != null && after.repairKits != null && { repairKits: String(repairKits) }),
+      };
     }
     if (!(travelStates.has(before.state) || travelStates.has(after.state))) return null;
     if (quantity === 0n && before.state === after.state) return null;
     return { previousSlot: before.slot, after, quantity: String(quantity), previousState: before.state };
   }
+  if (before.sequence !== after.sequence || before.system !== after.system) return null;
+  if (before.crew === after.crew) {
+    const kits = balanceDrop(before.cargo[repairKitId] ?? '0', after.cargo[repairKitId] ?? '0');
+    return kits > 0n ? {
+      previousSlot: before.slot, after: { source: after.source, key: after.key, slot: after.slot, system: after.system },
+      dockedRepairKits: String(kits),
+    } : null;
+  }
   // Upgrade contributions assign crew. Installation releases it even when the refund is zero.
-  if (before.sequence !== after.sequence || before.system !== after.system || before.crew === after.crew) return null;
   const changes = [];
   for (const id of new Set([...Object.keys(before.cargo), ...Object.keys(after.cargo)])) {
     const quantity = BigInt(after.cargo[id] ?? '0') - BigInt(before.cargo[id] ?? '0');
@@ -71,11 +100,76 @@ export function activityInterval(before, after) {
   };
 }
 
-function tankTransferAmount(event) {
-  const transfer = event.parameters?.fuelTank;
+function balanceDrop(before, after) {
+  return before == null || after == null ? 0n : BigInt(before) - BigInt(after);
+}
+
+function tankTransferAmount(event, tank = 'fuelTank') {
+  const transfer = event.parameters?.[tank];
   if (transfer?.__option === 'None') return 0n;
   if (transfer?.__option === 'Some' && /^-?\d+$/.test(transfer.value)) return BigInt(transfer.value);
   return null;
+}
+
+function holdRepairKitTransfer(event) {
+  const hold = event.parameters?.cargoHold;
+  if (hold?.__option === 'None') return 0n;
+  if (hold?.__option !== 'Some') return null;
+  const amount = entries => entries.reduce((sum, [id, quantity]) =>
+    Number(id) === repairKitId ? sum + BigInt(quantity) : sum, 0n);
+  return amount(hold.value.toLoad) - amount(hold.value.toUnload);
+}
+
+function fleetFuelEvidence(fleetActions, interval, owner, evidence, namedSource) {
+  const { after } = interval;
+  const transfers = fleetActions.filter(event => event.action === 'TransferCargoToFleet').map(event => tankTransferAmount(event));
+  if (transfers.some(amount => amount === null)) return null;
+  // A positive transfer adds Fuel to the tank and can mask some or all of a debit.
+  const consumed = transfers.reduce((quantity, amount) => quantity + amount, BigInt(interval.quantity));
+  if (consumed <= 0n) return null;
+  const fuel = { ...evidence, fleet: after.key, cargoId: '2', quantity: String(consumed) };
+  if (interval.asteroid) {
+    const [stop, duplicate] = fleetActions.filter(event => event.action === stopMining);
+    if (!stop || duplicate || stop.accounts.asteroid !== interval.asteroid ||
+        stop.accounts.profileValidationProfile !== owner ||
+        fleetActions.some(event => event !== stop && !docking.has(event.action) &&
+          !movement.has(event.action) && event.action !== 'TransferCargoToFleet')) return null;
+    return { ...fuel, source: 'mining', fleet: after.fleetName || after.key, planet: interval.asteroid };
+  }
+  if (fleetActions.some(event => {
+    const { action } = event;
+    if (movement.has(action) || transitions.has(action) || action === 'TransferCargoToFleet') return false;
+    if (namedSource === 'maintenance' && maintenanceTransfers.has(action)) return false;
+    if (namedSource === 'combat' && (attack.has(action) || fieldRepair.has(action) || action === dockedRepair)) return false;
+    return true;
+  })) return null;
+  if (!fleetActions.some(event => movement.has(event.action)) &&
+      !(travelStates.has(interval.previousState) && fleetActions.some(event => arrival.has(event.action)))) return null;
+  return namedSource ? { ...fuel, source: namedSource, fleet: after.fleetName } : fuel;
+}
+
+function combatSupplyEvidence(fleetActions, interval, evidence) {
+  if (fleetActions.some(({ action }) => !attack.has(action) && !fieldRepair.has(action) &&
+      !movement.has(action) && !transitions.has(action) && action !== dockedRepair &&
+      action !== 'ReloadFleetAp' && action !== 'TransferCargoToFleet')) return [];
+  const cargoTransfers = fleetActions.filter(event => event.action === 'TransferCargoToFleet');
+  const attacks = fleetActions.filter(event => attack.has(event.action));
+  const repairs = fleetActions.filter(event => fieldRepair.has(event.action) && event.fleetAddress === interval.after.key);
+  const rows = [];
+  for (const [debit, actions, transferAmount, cargoId] of [
+    [interval.ammo, attacks, event => tankTransferAmount(event, 'ammoBank'), '0'],
+    [interval.repairKits, repairs, holdRepairKitTransfer, String(repairKitId)],
+  ]) {
+    if (debit == null || !actions.length) continue;
+    const transfers = cargoTransfers.map(transferAmount);
+    if (transfers.some(amount => amount === null)) continue;
+    const consumed = transfers.reduce((sum, amount) => sum + amount, BigInt(debit));
+    if (consumed <= 0n) continue;
+    const { accounts } = actions.at(-1);
+    rows.push({ ...evidence, source: 'combat', fleet: interval.after.fleetName, cargoId,
+      quantity: String(consumed), system: accounts.starSystem ?? accounts.system });
+  }
+  return rows;
 }
 
 export function activityConsumptionEvidence(decoded, interval, owner, { signature, slot }) {
@@ -90,29 +184,27 @@ export function activityConsumptionEvidence(decoded, interval, owner, { signatur
   const evidence = { signature, slot, time: decoded.time, source: after.source };
   if (after.source === 'cargo') {
     const fleetActions = instructions.filter(event => Object.values(event.accounts).includes(after.key));
-    if (fleetActions.some(event => event.fleetAddress !== after.key || event.accounts.game !== game)) return null;
-    const transfers = fleetActions.filter(event => event.action === 'TransferCargoToFleet').map(tankTransferAmount);
-    if (transfers.some(amount => amount === null)) return null;
-    // A positive transfer adds Fuel to the tank and can mask some or all of a debit.
-    const consumed = transfers.reduce((quantity, amount) => quantity + amount, BigInt(interval.quantity));
-    if (consumed <= 0n) return null;
-    const fuel = { ...evidence, fleet: after.key, cargoId: '2', quantity: String(consumed) };
-    if (interval.asteroid) {
-      const [stop, duplicate] = fleetActions.filter(event => event.action === stopMining);
-      if (!stop || duplicate || stop.accounts.asteroid !== interval.asteroid ||
-          stop.accounts.profileValidationProfile !== owner ||
-          fleetActions.some(event => event !== stop && !docking.has(event.action) &&
-            !movement.has(event.action) && event.action !== 'TransferCargoToFleet')) return null;
-      return { ...fuel, source: 'mining', fleet: after.fleetName || after.key, planet: interval.asteroid };
-    }
-    if (fleetActions.some(event => !movement.has(event.action) && !transitions.has(event.action) &&
-      event.action !== 'TransferCargoToFleet')) return null;
-    if (!fleetActions.some(event => movement.has(event.action)) &&
-        !(travelStates.has(interval.previousState) && fleetActions.some(event => arrival.has(event.action)))) return null;
-    return fuel;
+    const namedSource = fleetConsumptionSource(after.fleetName);
+    if (namedSource === 'combat' && (after.state === 'Destroyed' || after.state === 'Respawn')) return null;
+    if (fleetActions.some(({ action, accounts, fleetAddress }) =>
+      accounts.game !== game || (fleetAddress !== after.key &&
+        !(namedSource === 'combat' && action === 'AttackFleet' && accounts.defendingFleet === after.key)))) return null;
+    const fuel = fleetFuelEvidence(fleetActions, interval, owner, evidence, namedSource);
+    if (namedSource !== 'combat') return fuel;
+    const supplies = combatSupplyEvidence(fleetActions, interval, evidence);
+    const records = fuel ? [fuel, ...supplies] : supplies;
+    return records.length > 1 ? records : records[0] ?? null;
   }
   const [action, duplicate] = instructions.filter(event => Object.values(event.accounts).includes(after.key));
   if (!action || duplicate) return null;
+  if (interval.dockedRepairKits) {
+    const accounts = action.accounts;
+    if (action.action !== dockedRepair || !action.fleetAddress || accounts.game !== game ||
+        accounts.profileValidationProfile !== owner || accounts.systemAndStarbasePlayerStarbasePlayer !== after.key ||
+        accounts.systemAndStarbasePlayerSystem !== after.system) return null;
+    return { ...evidence, source: 'combat', repairingFleet: action.fleetAddress,
+      cargoId: String(repairKitId), quantity: interval.dockedRepairKits, system: after.system };
+  }
   const { starbasePlayer, starSystem, upgradeProcess, profileValidationProfile, game: actionGame } = action.accounts;
   if (starbasePlayer !== after.key || starSystem !== after.system || !upgradeProcess ||
       profileValidationProfile !== owner || actionGame !== game) return null;
@@ -300,10 +392,34 @@ export function createActivityConsumption(store, { rpc, url, decodeEvidence, rea
       for (const watcher of watchers) watcher.watch(owner);
       if (owner && store.pendingConsumptionIntervals(owner, 1).length) schedule(owner);
     },
-    async read(owner) {
+    async read(owner, fleets = []) {
       const { remaining, warning } = await verifyPending(owner);
       const records = disposed ? [] : store.consumptionEvidence(owner);
-      const fuel = records.filter(record => record.source === 'cargo');
+      const fleetNames = new Map(fleets.map(fleet => [fleet.key, fleet.label]));
+      const fleetName = key => {
+        if (!fleetNames.has(key)) fleetNames.set(key, store.consumptionObservation(owner, 'cargo', key)?.fleetName);
+        return fleetNames.get(key);
+      };
+      const fuel = [];
+      const fleetDebits = [];
+      for (const record of records) {
+        if (record.repairingFleet) {
+          const label = fleetName(record.repairingFleet);
+          if (fleetConsumptionSource(label) === 'combat') {
+            const { repairingFleet, ...debit } = record;
+            fleetDebits.push({ ...debit, fleet: label });
+          }
+        } else if (record.source === 'cargo') {
+          const label = fleetName(record.fleet);
+          const source = fleetConsumptionSource(label);
+          if (source) {
+            const { miningSite, fleetName: _label, ...debit } = record;
+            fleetDebits.push({ ...debit, source, fleet: label });
+          } else fuel.push(record);
+        } else if (record.source !== 'upgrading') {
+          fleetDebits.push(record);
+        }
+      }
       const checkedAt = store.checkedAt(owner);
       const travelKey = JSON.stringify([owner, checkedAt, fuel.length]);
       let travel;
@@ -321,10 +437,14 @@ export function createActivityConsumption(store, { rpc, url, decodeEvidence, rea
       }
       return {
         rows: [
-          ...records.filter(record => record.source === 'mining'),
+          ...fleetDebits,
           ...travel,
           ...installedUpgradeResources(records.filter(record => record.source === 'upgrading')),
         ],
+        fleets: [...fleetNames.values()].flatMap(label => {
+          const source = fleetConsumptionSource(label);
+          return source ? [{ label, source }] : [];
+        }),
         pending: remaining && !warning, warning: warning ?? travelWarning, fleetHistory: Boolean(checkedAt),
         status: watchers.map(watcher => watcher.status()),
       };

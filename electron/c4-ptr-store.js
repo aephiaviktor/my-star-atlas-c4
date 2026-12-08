@@ -342,9 +342,10 @@ class PtrStore {
   }
 
   finishConsumptionInterval(profile, after, record) {
+    const first = Array.isArray(record) ? record[0] : record;
     this.write(() => {
-      if (record) this.db.prepare('INSERT OR IGNORE INTO activity_consumption_evidence VALUES (?, ?, ?, ?, ?, ?)')
-        .run(profile, after.source, after.key, record.signature, record.slot, JSON.stringify(record));
+      if (first) this.db.prepare('INSERT OR IGNORE INTO activity_consumption_evidence VALUES (?, ?, ?, ?, ?, ?)')
+        .run(profile, after.source, after.key, first.signature, first.slot, JSON.stringify(record));
       this.db.prepare('DELETE FROM activity_consumption_pending WHERE profile = ? AND source = ? AND account = ? AND slot = ?')
         .run(profile, after.source, after.key, after.slot);
     });
@@ -352,7 +353,7 @@ class PtrStore {
 
   consumptionEvidence(profile) {
     return this.db.prepare('SELECT record FROM activity_consumption_evidence WHERE profile = ? ORDER BY slot')
-      .all(profile).map(row => JSON.parse(row.record));
+      .all(profile).flatMap(row => JSON.parse(row.record));
   }
 
   craftingCollections(profile) {

@@ -352,7 +352,7 @@ export function createPtrSync(store, { rpc = createPtrRpc(), loadClaimStakeBuild
       if (force) await claimStakeProcessing.capture(owner, { force });
       return claimStakeProcessing.read(owner, loadCatalog, kind);
     },
-    readActivityConsumption(profile) { return activityConsumption.read(address(profile)); },
+    readActivityConsumption(profile, fleets) { return activityConsumption.read(address(profile), fleets); },
     watchProductionAccounts(profile) {
       const owner = profile ? address(profile) : null;
       receiptWatcher.watch(owner);

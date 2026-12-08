@@ -10,6 +10,12 @@ const ROLE_BY_ACTION = new Map([
   ['ExitClaimStakesFleetTransfer', 'Maintenance'],
 ]);
 
+function fleetConsumptionSource(label) {
+  if (/^FF(?:[-\s|]|$)/i.test(label ?? '')) return 'combat';
+  if (/^(?:CFMF|CSMF)(?:[-\s|]|$)/i.test(label ?? '')) return 'maintenance';
+  return null;
+}
+
 const CARGO_BREAKS = new Set([
   'ForceExitClaimStakesFleetTransfer',
   'RecoverClaimStakesFleetTransfer', 'TransferCargoWithinFleet', 'RetrieveLoot',
@@ -284,4 +290,4 @@ function projectFleetFuel(transactions, fuelRecords) {
   return rows;
 }
 
-module.exports = { projectFleetActivity, currentFleetRole, miningTravelSite, projectFleetFuel, SCAN_ACTIONS };
+module.exports = { projectFleetActivity, currentFleetRole, miningTravelSite, projectFleetFuel, fleetConsumptionSource, SCAN_ACTIONS };

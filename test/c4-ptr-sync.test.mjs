@@ -117,6 +117,91 @@ test('A Fuel transfer can mask travel burn even when the tank balance increases'
   assert.equal(activityConsumptionEvidence({ ...tx, events: [refill] }, interval, profile, row), null);
 });
 
+test('FF fleets record attack ammunition and repair kits independently from resupply', t => {
+  const store = new PtrStore(':memory:');
+  t.after(() => store.close());
+  const accounts = { fleet, game: ZINK_PTR_GAME_ADDRESS, starSystem: key(8) };
+  const action = (action, parameters = {}) => ({ action, parameters, accounts, program: sageProgram, fleetAddress: fleet });
+  const before = { source: 'cargo', key: fleet, fleetName: 'FF-01', slot: PTR_START_SLOT, fuel: '400',
+    state: 'Idle', ammo: '90', repairKits: '15' };
+  const after = { ...before, slot: before.slot + 1, ammo: '94', repairKits: '9' };
+  const interval = activityInterval(before, after);
+  const row = { signature: 'combat-and-repair', slot: after.slot };
+  const time = '2026-12-08T13:02:00Z';
+  const resupply = action('TransferCargoToFleet', {
+    fuelTank: { __option: 'None' },
+    ammoBank: { __option: 'Some', value: '10' },
+    cargoHold: { __option: 'Some', value: { toLoad: [], toUnload: [[3, '2']] } },
+  });
+  const attack = action('AttackFleet');
+  const repair = action('RepairIdleFleet');
+  const tx = { execution: 'Success', time, events: [attack, repair, resupply] };
+  const records = activityConsumptionEvidence(tx, interval, profile, row);
+  assert.deepEqual(records.map(({ source, fleet, cargoId, quantity }) => [source, fleet, cargoId, quantity]), [
+    ['combat', 'FF-01', '0', '6'], ['combat', 'FF-01', '3', '4'],
+  ]);
+  assert.equal(activityConsumptionEvidence({ ...tx, events: [resupply] }, interval, profile, row), null);
+  assert.equal(activityConsumptionEvidence({ ...tx, events: [...tx.events, action('RetrieveLoot')] }, interval, profile, row), null);
+  assert.equal(activityConsumptionEvidence(tx, { ...interval, after: { ...after, state: 'Destroyed' } }, profile, row), null);
+  const enemy = { ...attack, fleetAddress: key(7), accounts: { ...accounts, fleet: key(7), defendingFleet: fleet } };
+  const defense = activityConsumptionEvidence({ ...tx, events: [enemy] }, { ...interval, ammo: '5' }, profile, row);
+  assert.equal(defense.quantity, '5');
+  store.saveConsumptionObservation(profile, after, interval);
+  store.finishConsumptionInterval(profile, after, records);
+  store.finishConsumptionInterval(profile, after, records);
+  assert.deepEqual(store.consumptionEvidence(profile), records);
+});
+
+test('Verified Fuel burn includes FF and both maintenance fleet prefixes without a freight delivery', () => {
+  const accounts = { fleet, game: ZINK_PTR_GAME_ADDRESS };
+  const action = action => ({ action, accounts, program: sageProgram, fleetAddress: fleet });
+  const time = '2026-12-08T13:05:00Z';
+  const row = { signature: 'supply-trip', slot: PTR_START_SLOT + 1 };
+  for (const [fleetName, source] of [['FF-02', 'combat'], ['CFMF-01', 'maintenance'], ['CSMF-01', 'maintenance']]) {
+    const before = { source: 'cargo', key: fleet, fleetName, slot: PTR_START_SLOT, fuel: '500', state: 'Idle' };
+    const after = { ...before, slot: row.slot, fuel: '420', state: 'Idle' };
+    const events = [action('WarpToCoordinate')];
+    if (source === 'maintenance') events.push(action('StartClaimStakesFleetTransfer'));
+    const decoded = { execution: 'Success', time, events };
+    assert.deepEqual(activityConsumptionEvidence(decoded, activityInterval(before, after), profile, row), {
+      ...row, time, source, fleet: fleetName, cargoId: '2', quantity: '80',
+    });
+  }
+});
+
+test('Combat reports docked repair inventory debits and idle fleet roster entries', async t => {
+  const store = new PtrStore(':memory:');
+  t.after(() => store.close());
+  const starbase = key(8), system = key(9);
+  const before = { source: 'upgrading', key: starbase, system, slot: PTR_START_SLOT, sequence: '1', crew: 0, cargo: { 3: '20' } };
+  const after = { ...before, slot: before.slot + 1, cargo: { 3: '13' } };
+  const accounts = { fleet, game: ZINK_PTR_GAME_ADDRESS, profileValidationProfile: profile,
+    systemAndStarbasePlayerStarbasePlayer: starbase, systemAndStarbasePlayerSystem: system };
+  const repair = { action: 'RepairDockedFleet', accounts, program: sageProgram, fleetAddress: fleet,
+    parameters: { amount: { __option: 'Some', value: 10 } } };
+  const time = '2026-12-08T13:06:00Z';
+  const decoded = { execution: 'Success', time, events: [repair] };
+  const row = { signature: 'dock-repair', slot: after.slot };
+  const interval = activityInterval(before, after);
+  assert.equal(activityConsumptionEvidence({ ...decoded, events: [repair, repair] }, interval, profile, row), null);
+  store.saveConsumptionObservation(profile, after, interval);
+  store.finishConsumptionInterval(profile, after, activityConsumptionEvidence(decoded, interval, profile, row));
+  store.finishConsumptionInterval(profile, { ...after, source: 'cargo', key: fleet }, {
+    signature: 'legacy-fuel', slot: PTR_START_SLOT, time, fleet, source: 'cargo', cargoId: '2', quantity: '23',
+  });
+  const service = createActivityConsumption(store, {});
+  t.after(() => service.dispose());
+  const { rows, fleets } = await service.read(profile, [{ key: fleet, label: 'FF-03' }, { key: key(10), label: 'CSMF-03' }]);
+  assert.deepEqual(rows.map(({ fleet, source, cargoId, quantity }) => [fleet, source, cargoId, quantity]), [
+    ['FF-03', 'combat', '2', '23'], ['FF-03', 'combat', '3', '7'],
+  ]);
+  const report = production.consumptionReport({ activityConsumption: { rows, fleets } });
+  assert.deepEqual(report.fleets, [{ label: 'FF-03', source: 'combat' }, { label: 'CSMF-03', source: 'maintenance' }]);
+  assert.deepEqual(report.rows.map(({ entity, source, cargoId, quantity }) => [entity, source, cargoId, quantity]), [
+    ['fleet:FF-03', 'combat', '2', '23'], ['fleet:FF-03', 'combat', '3', '7'],
+  ]);
+});
+
 test('Mining travel is recorded across a refill without importing transaction history', async t => {
   const store = new PtrStore(':memory:');
   t.after(() => store.close());

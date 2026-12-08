@@ -355,7 +355,7 @@ if (!app.requestSingleInstanceLock()) {
         miningRequest,
         readScanning(owner, { ...options, fleetFilter: '', period: 'launch' }, false),
         readStakeResources(owner.profile, options.force === true, 'consumption').catch(error => ({ warning: error.message })),
-        readActivityResources(owner.profile, options.force ? miningRequest : null).catch(error => ({ warning: error.message })),
+        readActivityResources(owner, options.force ? miningRequest : null).catch(error => ({ warning: error.message })),
         readRawMaterialIds(),
       ]);
       return {
@@ -372,13 +372,15 @@ if (!app.requestSingleInstanceLock()) {
         },
       };
     });
-    async function readActivityResources(profile, sync) {
-      const [ptr, references] = await Promise.all([getPtrSync(), getReferenceData(), sync]);
-      const output = await ptr.readActivityConsumption(profile);
+    async function readActivityResources({ faction, profile }, sync) {
+      const [ptr, references, roster] = await Promise.all([
+        getPtrSync(), getReferenceData(), readFleet(faction, profile).catch(() => null), sync,
+      ]);
+      const output = await ptr.readActivityConsumption(profile, roster?.fleets);
       const { resources, geography } = await references.load(output.rows);
       const systemsByBody = new Map(geography.planets.map(body => [body.id, body.system]));
       const rows = output.rows.map(row => ({ ...row, system: row.system ?? systemsByBody.get(row.planet) }));
-      return { ...output, rows, resources: { 2: 'Fuel', ...resources }, geography };
+      return { ...output, rows, resources: { 0: 'Ammunition', 2: 'Fuel', 3: 'Repair Kit', ...resources }, geography };
     }
     async function readStakeResources(profile, force, kind, source) {
       const [ptr, references] = await Promise.all([getPtrSync(), getReferenceData()]);

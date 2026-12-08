@@ -27,7 +27,11 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
   const availableProcesses = consumption ? C4Production.consumptionSources : C4Production.sources;
   const processNames = new Map(availableProcesses.map(({ id, label }) => [id, label]));
   const stakeProcesses = new Set(consumption ? ['processing', 'stake-operations'] : ['extraction', 'processing']);
-  const activityProcesses = new Set(['cargo', 'upgrading']);
+  const activityProcesses = new Set(['cargo', 'combat', 'maintenance', 'upgrading']);
+  const fleetActivityAssets = {
+    combat: [{ id: '0', label: 'Ammunition' }, { id: '2', label: 'Fuel' }, { id: '3', label: 'Repair Kit' }],
+    maintenance: [{ id: '2', label: 'Fuel' }],
+  };
   let chart = 'bar';
   let identity, result, error, request, timer;
   let rateResult, rateError, rateRequest;
@@ -59,10 +63,16 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
     const rates = !filters.process;
     const process = filters.process?.value;
     if (process) rows = rows.filter(row => row.source === process);
-    const canShowFleetFuel = consumption && !rates && (!process || process === 'mining' || process === 'cargo');
+    const canShowFleetFuel = consumption && !rates &&
+      (!process || process === 'mining' || process === 'cargo' || fleetActivityAssets[process]);
     const assets = C4Production.assetOptions(rows);
     if (canShowFleetFuel && !assets.some(asset => asset.id === C4Production.fuelAsset)) {
       assets.push({ id: C4Production.fuelAsset, label: 'Fuel' });
+    }
+    if (consumption) {
+      for (const asset of fleetActivityAssets[process] ?? []) {
+        if (!assets.some(entry => entry.id === asset.id)) assets.push(asset);
+      }
     }
     setOptions(filters.asset, assets, consumption ? 'All assets' : 'All outputs');
     if (filters.asset.value) rows = rows.filter(row => row.cargoId === filters.asset.value);
@@ -73,6 +83,12 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
     for (const [id, row] of entities) {
       if (id.startsWith('fleet:')) fleets.set(row.entityName, row.entityName);
       else stakes.push({ key: id.slice(6), name: row.entityName, planet: result.labels?.planet?.[row.planet] });
+    }
+    if (consumption && !rates && !filters.region.value && !filters.system.value && !filters.planet.value) {
+      for (const { label, source } of result?.fleets ?? []) {
+        if ((!process || source === process) && (!filters.asset.value ||
+            fleetActivityAssets[source]?.some(asset => asset.id === filters.asset.value))) fleets.set(label, label);
+      }
     }
     const select = filters.entity;
     const selected = select.value;
@@ -127,7 +143,8 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
       if (!source || source === 'scanning') notes.push('Scanning coverage includes network fees only');
       if (!source || activityProcesses.has(source) || miningFuel) {
         const activity = coverage.activities;
-        if (source !== 'mining') notes.push(`Partial ${source ? processNames.get(source) : 'Cargo and Upgrading'} history`);
+        if (source !== 'mining') notes.push(source
+          ? `Partial ${processNames.get(source)} history` : 'Partial fleet and Upgrading history');
         if (activity?.warning) {
           notes.push('Consumption verification paused');
           details.push(activity.warning);
@@ -138,8 +155,12 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
           if (!activity?.fleetHistory) notes.push('Select Refresh data to import fleet history');
         }
         if (source === 'upgrading') notes.push('Verified materials installed at starbases');
+        if (source === 'combat') notes.push('Verified travel Fuel, Ammunition and Repair Kits');
+        if (source === 'maintenance') notes.push('Verified travel Fuel');
         if (miningFuel) details.push('Mining Fuel includes verified tank decreases from asteroid exits and travel linked to recent mining activity. Fuel is recorded on the transaction date. Days with missing observations may be incomplete.');
         if (!source || source === 'cargo') details.push('Cargo uses observed Fuel tank decreases on trips with a matched freight delivery.');
+        if (!source || source === 'combat') details.push('Combat tracks FF fleet travel, ammunition spent in attacks and verified repairs from fleet or Starbase inventory.');
+        if (!source || source === 'maintenance') details.push('Maintenance tracks travel Fuel used by CFMF and CSMF fleets.');
         if (!source || source === 'upgrading') details.push('Upgrading uses observed contributions and installation refunds.');
       }
       if (!source) notes.push('Starbase and Crafting Hab consumption unavailable');

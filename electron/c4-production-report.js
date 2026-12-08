@@ -13,6 +13,8 @@
     ...sources,
     { id: 'stake-operations', label: 'Claim Stake Operations' },
     { id: 'cargo', label: 'Cargo' },
+    { id: 'combat', label: 'Combat' },
+    { id: 'maintenance', label: 'Maintenance' },
     { id: 'upgrading', label: 'Upgrading' },
   ];
 
@@ -103,6 +105,7 @@
         entity: 'fleet:' + row.fleetName, entityName: row.fleetName,
       });
     }
+    report.fleets = activityConsumption?.fleets ?? [];
     return report;
   }
 
