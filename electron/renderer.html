@@ -803,7 +803,16 @@
                   <span id="inv-all-assets-summary" class="inv-chart-summary">--</span>
                 </div>
                 <div id="inv-all-assets-svg-wrap" class="inv-chart-svg-wrap"></div>
-                <div id="inv-all-assets-legend" class="inv-chart-legend"></div>
+                <div id="inv-all-assets-legend-controls" class="inv-legend-panel" hidden>
+                  <div class="inv-legend-toolbar">
+                    <input id="inv-all-assets-legend-search" type="search" placeholder="Search assets"
+                      aria-label="Search other assets" aria-controls="inv-all-assets-legend" />
+                    <button id="inv-all-assets-legend-toggle" class="inv-legend-toggle-all" type="button"
+                      aria-controls="inv-all-assets-svg-wrap">Hide All</button>
+                  </div>
+                  <div id="inv-all-assets-legend" class="inv-chart-legend" role="region"
+                    aria-label="Other Assets legend" tabindex="0"></div>
+                </div>
               </section>
             </div>
 

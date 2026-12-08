@@ -4004,7 +4004,7 @@ const invRefs = {
   periodSelect: null,
   factionNote: null,
   smallCards: {}, // id -> { wrap, summary }
-  wideCard: { wrap: null, summary: null, legend: null },
+  wideCard: { wrap: null, summary: null, legend: null, legendControls: null, search: null, toggleAll: null },
   bars: { consumables: null, other: null },
 };
 let latestInventoryResult = null;
@@ -4116,7 +4116,7 @@ function invRenderEmpty(message) {
     invRefs.wideCard.wrap.appendChild(empty);
   }
   if (invRefs.wideCard.summary) invRefs.wideCard.summary.textContent = '--';
-  if (invRefs.wideCard.legend) invRefs.wideCard.legend.textContent = '';
+  invRenderWideLegend([]);
   if (invRefs.bars.consumables) invRefs.bars.consumables.textContent = '';
   if (invRefs.bars.other) invRefs.bars.other.textContent = '';
   if (invRefs.factionNote) invRefs.factionNote.textContent = message;
@@ -4142,23 +4142,27 @@ function invRenderSmallCard(category, asset) {
 }
 
 function invRenderWideCard(assets) {
-  const { wrap, summary, legend } = invRefs.wideCard;
+  const { wrap, summary } = invRefs.wideCard;
   if (!wrap) return;
-  wrap.textContent = '';
+  invRenderWideLegend(assets);
   if (!assets.length) {
     const empty = document.createElement('div');
     empty.className = 'chart-empty';
     empty.textContent = 'No inventory data';
-    wrap.appendChild(empty);
+    wrap.replaceChildren(empty);
     if (summary) summary.textContent = '0 assets';
-    if (legend) legend.textContent = '';
     return;
   }
-  invRenderLineChart(wrap, null, { strokeWidth: 3, showAxis: true, color: '#fff' }, assets);
+  invRenderWidePlot(assets);
   if (summary) {
     summary.textContent = `${assets.length} asset${assets.length === 1 ? '' : 's'}`;
   }
-  invRenderWideLegend(assets);
+}
+
+function invRenderWidePlot(assets) {
+  const { wrap } = invRefs.wideCard;
+  wrap.replaceChildren();
+  invRenderLineChart(wrap, null, { strokeWidth: 3, showAxis: true, color: '#fff' }, assets);
 }
 
 function invRenderLineChart(wrap, singleAsset, opts, multiAssets) {
@@ -4373,59 +4377,86 @@ function invInstallHoverOverlay(wrap, points, padding, innerWidth, innerHeight, 
 }
 
 function invRenderWideLegend(assets) {
-  const legend = invRefs.wideCard.legend;
-  if (!legend) return;
-  legend.textContent = '';
-  const faction = normalizeFaction(latestSettings?.faction);
-  const visibility = invGetVisibility(faction);
-  for (const asset of assets) {
-    const chip = document.createElement('button');
-    chip.type = 'button';
-    chip.className = 'inv-legend-chip';
-    const isHidden = visibility.has(asset.label);
-    if (isHidden) chip.classList.add('muted');
-    const swatch = document.createElement('span');
-    swatch.className = 'inv-legend-swatch';
-    swatch.style.background = getMiningAssetColor(asset.label);
-    chip.appendChild(swatch);
-    const label = document.createElement('span');
-    label.textContent = asset.label;
-    chip.appendChild(label);
-    chip.title = isHidden ? `Click to show ${asset.label}` : `Click to hide ${asset.label}`;
-    chip.addEventListener('click', () => {
-      const set = invGetVisibility(faction);
-      if (set.has(asset.label)) set.delete(asset.label);
-      else set.add(asset.label);
-      if (latestInventoryResult) renderInventory(latestInventoryResult);
-    });
-    legend.appendChild(chip);
+  const { wrap, legend, legendControls, search, toggleAll } = invRefs.wideCard;
+  if (!legend || !legendControls || !search || !toggleAll) return;
+  legendControls.hidden = assets.length === 0;
+  if (!assets.length) {
+    legend.replaceChildren();
+    search.oninput = null;
+    toggleAll.onclick = null;
+    return;
   }
 
-  // Select All / Hide All toggle. Sits at the end of the legend and
-  // is visually distinct (accent background, no swatch) so it
-  // doesn't get confused with an asset chip. If any asset is hidden
-  // the button reads "Show All"; if everything is visible it reads
-  // "Hide All". Clicking it clears or fills the visibility set in
-  // one go, which is much faster than clicking 37 chips individually.
-  const hiddenCount = assets.filter((a) => visibility.has(a.label)).length;
-  const allVisible = hiddenCount === 0;
-  const toggle = document.createElement('button');
-  toggle.type = 'button';
-  toggle.className = 'inv-legend-toggle-all';
-  toggle.textContent = allVisible ? 'Hide All' : 'Show All';
-  toggle.title = allVisible
-    ? 'Hide every asset line in the chart'
-    : 'Show every asset line in the chart';
-  toggle.addEventListener('click', () => {
-    const set = invGetVisibility(faction);
-    if (allVisible) {
-      for (const a of assets) set.add(a.label);
-    } else {
-      for (const a of assets) set.delete(a.label);
+  const faction = normalizeFaction(latestSettings?.faction);
+  const visibility = invGetVisibility(faction);
+  const sorted = [...assets].sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: 'base' }));
+  const allVisible = () => sorted.every(asset => !visibility.has(asset.label));
+
+  const syncVisibility = () => {
+    for (const chip of legend.querySelectorAll('.inv-legend-chip')) {
+      const name = chip.dataset.asset;
+      const isHidden = visibility.has(name);
+      chip.classList.toggle('muted', isHidden);
+      chip.setAttribute('aria-pressed', String(!isHidden));
+      chip.title = isHidden ? `Show ${name}` : `Hide ${name}`;
     }
-    if (latestInventoryResult) renderInventory(latestInventoryResult);
-  });
-  legend.appendChild(toggle);
+    const hide = allVisible();
+    toggleAll.textContent = hide ? 'Hide All' : 'Show All';
+    toggleAll.title = hide ? 'Hide every asset line in the chart' : 'Show every asset line in the chart';
+  };
+
+  const redrawPlot = () => {
+    syncVisibility();
+    invRenderWidePlot(assets);
+  };
+
+  const renderMatches = () => {
+    const query = search.value.trim().toLocaleLowerCase();
+    legend.replaceChildren();
+    for (const asset of sorted) {
+      if (!asset.label.toLocaleLowerCase().includes(query)) continue;
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'inv-legend-chip';
+      chip.dataset.asset = asset.label;
+      const swatch = document.createElement('span');
+      swatch.className = 'inv-legend-swatch';
+      swatch.style.background = getMiningAssetColor(asset.label);
+      const label = document.createElement('span');
+      label.textContent = asset.label;
+      chip.append(swatch, label);
+      chip.addEventListener('click', () => {
+        if (visibility.has(asset.label)) visibility.delete(asset.label);
+        else visibility.add(asset.label);
+        redrawPlot();
+      });
+      legend.append(chip);
+    }
+    if (!legend.childElementCount) {
+      const empty = document.createElement('div');
+      empty.className = 'inv-legend-empty';
+      empty.setAttribute('role', 'status');
+      empty.textContent = 'No matching assets';
+      legend.append(empty);
+    }
+    legend.scrollTop = 0;
+    syncVisibility();
+  };
+
+  search.oninput = () => {
+    const height = wrap.clientHeight;
+    renderMatches();
+    if (wrap.clientHeight !== height) invRenderWidePlot(assets);
+  };
+  toggleAll.onclick = () => {
+    const hide = allVisible();
+    for (const { label } of sorted) {
+      if (hide) visibility.add(label);
+      else visibility.delete(label);
+    }
+    redrawPlot();
+  };
+  renderMatches();
 }
 
 function invRenderBars(assets) {
@@ -4629,6 +4660,9 @@ function initInventory() {
     wrap: document.getElementById(`${INV_WIDE_CARD_ID}-svg-wrap`),
     summary: document.getElementById(`${INV_WIDE_CARD_ID}-summary`),
     legend: document.getElementById(`${INV_WIDE_CARD_ID}-legend`),
+    legendControls: document.getElementById(`${INV_WIDE_CARD_ID}-legend-controls`),
+    search: document.getElementById(`${INV_WIDE_CARD_ID}-legend-search`),
+    toggleAll: document.getElementById(`${INV_WIDE_CARD_ID}-legend-toggle`),
   };
   invRefs.bars.consumables = document.getElementById('inv-bars-consumables');
   invRefs.bars.other = document.getElementById('inv-bars-other');
