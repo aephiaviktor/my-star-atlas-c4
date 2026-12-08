@@ -2637,7 +2637,7 @@ function createMiningDailyBarCard(material, materialIndex = 0) {
     title.textContent = material.resource;
     const totalEl = document.createElement('span');
     totalEl.className = 'resource-card-total';
-    totalEl.textContent = formatWholeNumber(material.total);
+    totalEl.textContent = formatWholeNumber(material.total) + (material.unit ? ' ' + material.unit : '');
     header.appendChild(title);
     header.appendChild(totalEl);
 
@@ -2776,10 +2776,13 @@ function createCraftingPieCard(pie) {
   total.className = 'resource-card-total';
   const amount = pie.dailyAverage ?? pie.total;
   const formatUnits = value => typeof value === 'bigint' ? formatWholeNumber(value) : formatDecimal(value);
-  const describeSlice = slice => pie.unit
+  const describeSlice = slice => pie.averageUnit
+    ? `${slice.label}: ${formatUnits(slice.dailyAverage)} ${pie.averageUnit} · ${formatUnits(slice.total)} ${pie.unit} total`
+    : pie.unit
     ? `${slice.label}: ${formatUnits(slice.total)} ${pie.unit}`
     : `${slice.label}: ${formatWholeNumber(slice.dailyAverage ?? slice.total)} daily average`;
-  total.textContent = pie.unit ? `${formatUnits(amount)} ${pie.unit}` : formatWholeNumber(amount);
+  const unit = pie.averageUnit ?? pie.unit;
+  total.textContent = unit ? `${formatUnits(amount)} ${unit}` : formatWholeNumber(amount);
   total.title = pie.unit ? total.textContent : `Daily average: ${total.textContent}`;
   header.appendChild(title);
   header.appendChild(total);
@@ -2829,7 +2832,8 @@ function createCraftingPieCard(pie) {
     swatch.style.background = slice.color || getPieColor(index, slice.label);
     const label = document.createElement('span');
     const percent = pie.total > 0 ? Math.round((Number(slice.total) / Number(pie.total)) * 100) : 0;
-    label.textContent = `${slice.label} ${percent}%`;
+    label.textContent = `${slice.label} ${percent}%` + (pie.averageUnit
+      ? ` · ${formatUnits(slice.dailyAverage)} ${pie.averageUnit}` : '');
     item.title = describeSlice(slice);
     item.appendChild(swatch);
     item.appendChild(label);
@@ -2837,7 +2841,7 @@ function createCraftingPieCard(pie) {
   });
 
   card.appendChild(header);
-  card.appendChild(pieGraphic);
+  if (pie.slices.length) card.appendChild(pieGraphic);
   card.appendChild(legend);
   return card;
 }

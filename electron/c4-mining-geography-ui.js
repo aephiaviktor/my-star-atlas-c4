@@ -91,44 +91,46 @@
   }
  }
 
- function appendMeasuredExtraction(grid, extraction, entries, geography, period, selected, stake, chartMode) {
-  const details = document.createElement('details');
-  details.className = 'resource-card claim-stake-rates';
-  details.open = selected;
-  const summary = document.createElement('summary');
-  summary.textContent = stake ? C4ClaimStakeNames.displayName(stake) + ' · Extraction' : 'Claim Stake Extraction';
-  details.append(summary);
-  const note = document.createElement('p');
-  note.className = 'activity-filter-note';
-  note.textContent = `${period.label} · UTC · Measured net increases in Claim Stake inventory. Days without verified measurements are gaps.`;
-  if (extraction?.warning) note.title = extraction.warning;
-  details.append(note);
-  const materials = root.C4MiningCharts.dailyMiningMaterials(entries, geography, {}, period, { partialCoverage: true });
-  if (!materials.length) {
-   const empty = document.createElement('p');
-   empty.className = 'chart-empty';
-   empty.textContent = extraction?.warning ? 'Claim Stake extraction verification is incomplete.'
-    : extraction?.pending ? 'Verifying Claim Stake inventory changes…' : 'No measured extraction for this selection.';
-   details.append(empty);
-  } else if (chartMode === 'pie') {
-   const slices = materials.map(({ resource: label, total }) => ({
-    label, total: BigInt(total), color: root.getMiningAssetColor(label),
-   }));
-   details.append(root.createCraftingPieCard({
-    starbase: 'Measured Extraction', unit: 'units', ariaLabel: summary.textContent,
-    total: slices.reduce((sum, slice) => sum + slice.total, 0n), slices,
-   }));
-  } else {
-   const charts = document.createElement('div');
-   charts.className = 'resource-chart-grid';
-   for (const material of materials) {
-    charts.append(root.createMiningDailyBarCard({
-     ...material, color: root.getMiningAssetColor(material.resource), periodLabel: period.label,
-    }));
-   }
-   details.append(charts);
+ function renderMiningHistory(grid, result, report, period, chart, { onlyFleets, onlyStakes, issues }) {
+  const rows = report.rows.map(row => ({ ...row, partial: row.source === 'extraction' }));
+  const labels = root.C4ReportCharts.reportLabels(rows, report.labels);
+  const { items, total } = root.C4Production.summarizeProduction(rows);
+  const days = root.C4ReportCharts.datesInPeriod(period).length;
+  const setMetric = (field, text) => { document.getElementById('mining-' + field).textContent = text; };
+  setMetric('avg-value', items.length ? root.formatDecimal(Number(total) / days) : '—');
+  setMetric('avg-note', `Selected period · ${days} UTC ${days === 1 ? 'date' : 'dates'}`);
+  setMetric('total-value', items.length ? root.formatWholeNumber(total) : '—');
+  setMetric('total-note', period.label);
+  setMetric('top-value', items[0]?.name ?? '—');
+  setMetric('top-note', 'Largest recorded volume');
+  setMetric('material-count-value', String(items.length));
+  setMetric('material-count-note', 'Recorded resources');
+
+  const notes = [];
+  if (!onlyStakes && result.warning) notes.push(result.warning);
+  if (!onlyStakes && issues) notes.push(issues + ' unresolved cargo attribution(s).');
+  if (!onlyFleets) {
+   notes.push('Claim Stake extraction uses measured net inventory increases. History coverage is partial.');
+   if (result.stakeExtraction?.warning) notes.push(result.stakeExtraction.warning);
+   else if (result.stakeExtraction?.pending) notes.push('Verifying Claim Stake inventory changes…');
   }
-  grid.append(details);
+  const series = (field, labelsForField, unknown) => [{ rows, field, labels: labelsForField, regions: labels.region, unknown }];
+  root.C4ReportCharts.renderSections(grid, [
+   { title: 'Raw Materials', series: series('cargoId', labels.asset, 'Unknown asset') },
+   { title: 'Sources', series: series('entity', labels.entity, 'Unknown source') },
+   { title: 'Planets', series: series('planet', labels.planet, 'Unknown planet') },
+   { title: 'Systems', series: series('system', labels.system, 'Unknown system') },
+  ], period, chart, {
+   isIncomplete: () => !onlyStakes && Boolean(result.historyUnavailable || result.syncWarning),
+   empty: 'No recorded mining or extraction for this selection.',
+  });
+  if (notes.length) {
+   const note = document.createElement('div');
+   note.className = 'activity-filter-note';
+   note.setAttribute('role', 'status');
+   note.textContent = notes.join(' ');
+   grid.prepend(note);
+  }
  }
 
  function createView(prefix,consumption){
@@ -164,7 +166,10 @@
   if(state.system&&!systems.some(s=>s.id===state.system))state.system='';
   const planets=geo.planets.filter(p=>systems.some(s=>s.id===p.system)&&(!state.system||p.system===state.system));
   if(state.planet&&!planets.some(p=>p.id===state.planet))state.planet='';
-  const locationRows=result.entries.filter(e=>(!state.system||e.system===state.system)&&(!state.planet||e.planet===state.planet)&&systems.some(s=>s.id===e.system));
+  const systemIds = new Set(systems.map(system => system.id));
+  const matchesLocation = row => (!state.region || systemIds.has(row.system))
+   && (!state.system || row.system === state.system) && (!state.planet || row.planet === state.planet);
+  const locationRows = result.entries.filter(matchesLocation);
   const period = root.C4MiningCharts.miningPeriod(result.checkedAt, state.period);
   const inPeriod = entry => {
    const time = Date.parse(entry.time);
@@ -176,15 +181,17 @@
    const select=node('select');select.style.cssText='width:auto;min-width:130px;max-width:210px;flex:0 1 170px';select.id='c4-'+prefix+'-'+key;select.setAttribute('aria-label',key);select.append(new Option('All '+label,''));for(const item of items)select.append(new Option(item.label,item.id));select.value=state[key];
    select.onchange=()=>{state[key]=select.value;if(key==='region'){state.system='';state.planet='';}if(key==='system')state.planet='';render(result);};filters.append(select);
   }
-  const visibleStakes = stakes.filter(stake => systems.some(system => system.id === stake.systemId)
-   && (!state.system || stake.systemId === state.system) && (!state.planet || stake.planetId === state.planet));
+  const locatedExtraction = measured.filter(matchesLocation);
+  const observedStakes = new Set(locatedExtraction.map(row => row.stake));
+  const visibleStakes = stakes.filter(stake => observedStakes.has(stake.key) ||
+   matchesLocation({ system: stake.systemId, planet: stake.planetId }));
   // The filter groups fleet lifetimes by name. Transfer evidence keeps each lifetime's slot.
   const fleetNames = [...new Set(locationRows.map(entry => entry.fleetName))]
    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   const source = node('select');
   source.id = 'c4-' + prefix + '-fleet';
   source.className = 'mining-source-filter';
-  source.setAttribute('aria-label', 'Fleets and Claim Stakes');
+  source.setAttribute('aria-label', 'Source');
   source.append(new Option('All fleets & claim stakes', ''));
   if (fleetNames.length) {
    const group = node('optgroup');
@@ -238,25 +245,24 @@
   }
   filters.append(toggle);
   const grid = document.getElementById(prefix + '-chart-grid');
+  const scoped = rows.filter(entry => !fleet || entry.fleetName === fleet);
+  const stake = visibleStakes.find(stake => 'stake:' + stake.key === state.source);
+  const issues = result.issues.filter(inPeriod);
+  if (!consumption) {
+   const stakeRows = onlyFleets ? [] : locatedExtraction.filter(row => inPeriod(row) && (!stake || row.stake === stake.key));
+   const report = root.C4Production.productionReport({
+    mining: { ...result, geography: geo, claimStakes: { stakes }, entries: onlyStakes ? [] : scoped },
+    stakeProduction: { ...extraction, rows: stakeRows },
+   });
+   renderMiningHistory(grid, result, report, period, state.chart, { onlyFleets, onlyStakes, issues: issues.length });
+   return;
+  }
   grid.replaceChildren();
   grid.classList.toggle('crafting-chart-grid-detail', !onlyStakes && state.chart === 'bar');
   const metrics = document.getElementById(prefix + '-total-value').closest('.dashboard-grid');
   metrics.classList.toggle('mining-fleet-metrics-hidden', onlyStakes);
-  if (!onlyFleets) {
-   const stake = visibleStakes.find(stake => 'stake:' + stake.key === state.source);
-   if (!consumption) {
-    const addresses = new Set((stake ? [stake] : visibleStakes).map(item => item.key));
-    const entries = measured.filter(row => addresses.has(row.stake) && inPeriod(row)
-     && systems.some(system => system.id === row.system)
-     && (!state.system || row.system === state.system) && (!state.planet || row.planet === state.planet))
-     .map(row => ({ ...row, resource: row.cargoId, resourceName: extraction.resources?.[row.cargoId] ?? `Cargo #${row.cargoId}` }));
-    appendMeasuredExtraction(grid, extraction, entries, geo, period, onlyStakes, stake, state.chart);
-   } else {
-    appendConsumptionRates(grid, result.claimStakes, stake ? [stake] : visibleStakes, onlyStakes, stake, state.chart);
-   }
-  }
+  if (!onlyFleets) appendConsumptionRates(grid, result.claimStakes, stake ? [stake] : visibleStakes, onlyStakes, stake, state.chart);
   if (onlyStakes) return;
-  const issues = result.issues.filter(inPeriod);
   const note=node('p',result.warning+' Daily averages use each resource’s recorded activity days (UTC) in the selected period.'+(issues.length?' '+issues.length+' unresolved cargo attribution(s).':''));note.style.gridColumn='1 / -1';grid.append(note);
   const cards=root.C4MiningCharts.groupMining(entries,miningGeo,filter);
   const format=value=>new Intl.NumberFormat(undefined,{maximumFractionDigits:0}).format(value);
@@ -280,7 +286,6 @@
    grid.append(element);
   }
   if (state.chart === 'bar') appendDailyBars(grid, entries, miningGeo, filter, period, prefix, consumption);
-  const scoped = rows.filter(entry => !fleet || entry.fleetName === fleet);
   const totals=new Map();for(const e of scoped){const r=totals.get(e.resource)||{name:e.resourceName,n:0n,days:new Set()};r.n+=BigInt(e.quantity);r.days.add(new Date(e.time).toISOString().slice(0,10));totals.set(e.resource,r);}
   const stats=[...totals.values()].map(r=>({...r,average:Number(r.n)/r.days.size}));
   const average=stats.reduce((n,r)=>n+r.average,0),total=stats.reduce((n,r)=>n+r.n,0n);

@@ -315,6 +315,8 @@ if (!app.requestSingleInstanceLock()) {
     handle('sdu:daily', async (options = {}) => readScanning(profileFor(await settings.get(), options.faction), options, true));
     handle('consumption:scanning', async (options = {}) => readScanning(profileFor(await settings.get(), options.faction), options, false));
     const { productionReport, consumptionReport, claimStakeRateReport } = require('./c4-production-report');
+    const readRawMaterialIds = () => getReferenceData()
+      .then(references => references.loadRawMaterialIds()).catch(() => null);
     async function readClaimStakeRates({ faction, profile }, consumption) {
       const snapshot = await accountCache.get(accountCacheKey('claim-stake-rates', faction, profile), async () => {
         // Read the current Game catalogs together with the stakes and planets.
@@ -349,14 +351,16 @@ if (!app.requestSingleInstanceLock()) {
       if (!owner.profile) return { error: 'Configure a C4 player profile in Settings.' };
       if (options.claimStakeRates === true) return readClaimStakeRates(owner, true);
       const miningRequest = readAggregateMining(owner, options, 'consumption').catch(error => ({ error: error.message }));
-      const [mining, scanning, stakeConsumption, activityConsumption] = await Promise.all([
+      const [mining, scanning, stakeConsumption, activityConsumption, rawMaterialIds] = await Promise.all([
         miningRequest,
         readScanning(owner, { ...options, fleetFilter: '', period: 'launch' }, false),
         readStakeResources(owner.profile, options.force === true, 'consumption').catch(error => ({ warning: error.message })),
         readActivityResources(owner.profile, options.force ? miningRequest : null).catch(error => ({ warning: error.message })),
+        readRawMaterialIds(),
       ]);
       return {
         ...consumptionReport({ mining, scanning, stakeConsumption, activityConsumption }),
+        rawMaterialIds,
         coverage: {
           scanning: { error: scanning.error, importing: scanning.needsBackfill, retry: scanning.retryBackfill },
           mining: { error: mining.error ?? mining.syncWarning, imported: Boolean(mining.historyCheckedAt) },
@@ -389,17 +393,19 @@ if (!app.requestSingleInstanceLock()) {
       const owner = profileFor(await settings.get(), options.faction);
       if (!owner.profile) return { error: 'Configure a C4 player profile in Settings.' };
       if (options.claimStakeRates === true) return readClaimStakeRates(owner, false);
-      const [scanning, mining, crafting, stakeProduction] = (await Promise.allSettled([
+      const [scanning, mining, crafting, stakeProduction, rawMaterialIds] = (await Promise.allSettled([
         readScanning(owner, { ...options, fleetFilter: '', period: 'launch' }, true, true),
         readAggregateMining(owner, options, 'production'),
         readCrafting(owner, options, true),
         readStakeResources(owner.profile, options.force === true, 'production'),
+        readRawMaterialIds(),
       ])).map(result => result.status === 'fulfilled' ? result.value : { error: String(result.reason?.message ?? result.reason) });
       const regionLabels = scanning.dailyLoot?.some(row => row.regionId != null)
         ? await getReferenceData().then(references => references.loadRegionLabels()).catch(() => undefined)
         : undefined;
       return {
         ...productionReport({ scanning, mining, crafting, stakeProduction, regionLabels }),
+        rawMaterialIds,
         coverage: {
           scanning: {
             error: scanning.error, importing: scanning.needsBackfill, retry: scanning.retryBackfill, recoveries: scanning.recoveries,

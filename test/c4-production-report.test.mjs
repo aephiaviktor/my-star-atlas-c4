@@ -3,11 +3,31 @@ import { test } from 'node:test';
 import { resolveCraftingUnits } from '../electron/c4-crafting-output.mjs';
 import production from '../electron/c4-production-report.js';
 import scanning from '../electron/c4-scanning-report.js';
+import charts from '../electron/c4-report-charts.js';
 import { createStarbaseInventory, inventoryReport } from '../electron/c4-starbase-inventory.js';
 import { DatabaseSync } from 'node:sqlite';
 
 const { productionReport, consumptionReport, summarizeProduction, assetOptions, sources, feeAsset } = production;
 const { claimStakeRateReport, summarizeClaimStakeRates, claimStakeUnitsPerHour } = production;
+
+test('historical chart groups sum daily quantities and use every selected UTC date', () => {
+  const rows = [
+    { date: '2026-12-01', entity: 'fleet:MF-03', quantity: '55' },
+    { date: '2026-12-01', entity: 'fleet:MF-03', quantity: '45' },
+    { date: '2026-12-04', entity: 'fleet:MF-03', quantity: '600' },
+    { date: '2026-12-07', entity: 'stake:one', quantity: '300', partial: true },
+    { date: '2026-12-02', entity: 'stake:one', quantity: null },
+  ];
+  const dates = charts.datesInPeriod({ start: Date.parse('2026-12-01T04:30:00Z'), end: Date.parse('2026-12-07T06:00:00Z') });
+  const groups = charts.groupRows(rows, 'entity', new Map([['stake:one', 'Pranum Claim Stake']]), 'Unknown source');
+  assert.equal(dates.length, 7);
+  assert.deepEqual(groups.map(group => Number(group.total) / dates.length), [100, 300 / 7]);
+  assert.deepEqual([...groups[0].days.values()], [100n, 600n]);
+  assert.equal(groups[1].label, 'Pranum Claim Stake');
+  assert.equal(groups[1].partial, true);
+  assert.deepEqual([...groups[1].missing], ['2026-12-02']);
+  assert.equal(groups[1].days.has('2026-12-02'), false);
+});
 
 const starbase = (id, food) => ({
   id, label: id.toUpperCase(), items: food === 0 ? [] : [{ id: 1, label: 'Food', quantity: String(food) }],
@@ -115,7 +135,7 @@ test('daily Production combines matching cargo IDs and retains each source and p
   assert.equal(report.labels.planet.planet, 'Planet');
   assert.equal(report.labels.planet.sila, 'Sila');
   assert.deepEqual(sources.map(source => source.label),
-    ['Scanning', 'Mining', 'Claim Stake Extracting', 'Starbase Crafting', 'Crafting Habs', 'Claim Stake Processing']);
+    ['Scanning', 'Mining', 'Claim Stake Extraction', 'Starbase Crafting', 'Crafting Habs', 'Claim Stake Processing']);
 });
 
 test('one unavailable source does not erase output from the others', () => {

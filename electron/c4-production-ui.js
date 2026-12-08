@@ -24,12 +24,10 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
   const rateFilters = filtersFrom(rateSection);
   const rateNote = rateSection.querySelector('[role="status"]');
   const rateContent = rateSection.querySelector('.claim-stake-gross-content');
-  const availableSources = consumption ? C4Production.consumptionSources : C4Production.sources;
-  const sourceNames = new Map(availableSources.map(({ id, label }) => [id, label]));
-  const sourceColors = new Map(availableSources.map(({ id }, index) => [id, getPieColor(index, null)]));
-  const stakeSources = new Set(consumption ? ['processing', 'stake-operations'] : ['extraction', 'processing']);
-  const activitySources = new Set(['cargo', 'upgrading']);
-  const dayMs = 86_400_000;
+  const availableProcesses = consumption ? C4Production.consumptionSources : C4Production.sources;
+  const processNames = new Map(availableProcesses.map(({ id, label }) => [id, label]));
+  const stakeProcesses = new Set(consumption ? ['processing', 'stake-operations'] : ['extraction', 'processing']);
+  const activityProcesses = new Set(['cargo', 'upgrading']);
   let chart = 'bar';
   let identity, result, error, request, timer;
   let rateResult, rateError, rateRequest;
@@ -58,8 +56,8 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
       setOptions(select, [...entries.values()], allLabel);
       if (select.value) rows = rows.filter(row => row[key] === select.value);
     }
-    const rates = !filters.source;
-    if (filters.source?.value) rows = rows.filter(row => row.source === filters.source.value);
+    const rates = !filters.process;
+    if (filters.process?.value) rows = rows.filter(row => row.source === filters.process.value);
     setOptions(filters.asset, C4Production.assetOptions(rows), consumption ? 'All assets' : 'All outputs');
     if (filters.asset.value) rows = rows.filter(row => row.cargoId === filters.asset.value);
 
@@ -93,11 +91,12 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
 
   function renderStatus(rows) {
     const coverage = result?.coverage;
-    const source = filters.source.value;
+    const source = filters.process.value;
     const notes = ['UTC'];
     const details = [];
     if (error) notes.push(error);
     else if (request && !result) notes.push(`Loading ${report}…`);
+    if (result?.rawMaterialIds === null) notes.push('Cargo catalog unavailable · Asset categories incomplete');
     if (coverage && (!source || source === 'scanning')) {
       const scan = coverage.scanning;
       if (scan.error) notes.push(consumption ? 'Scanning fees unavailable' : 'Scan loot unavailable');
@@ -115,9 +114,9 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
     if (consumption && coverage) {
       if (!source || source === 'mining') notes.push('Mining uses allocated supply loads minus attributable returns');
       if (!source || source === 'scanning') notes.push('Scanning coverage includes network fees only');
-      if (!source || activitySources.has(source)) {
+      if (!source || activityProcesses.has(source)) {
         const activity = coverage.activities;
-        notes.push(`Partial ${source ? sourceNames.get(source) : 'Cargo and Upgrading'} history`);
+        notes.push(`Partial ${source ? processNames.get(source) : 'Cargo and Upgrading'} history`);
         if (activity?.warning) {
           notes.push('Consumption verification paused');
           details.push(activity.warning);
@@ -131,7 +130,7 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
         details.push('Cargo uses observed Fuel tank decreases on trips with a matched freight delivery. Upgrading uses observed contributions and installation refunds. Earlier account balances can leave gaps.');
       }
       if (!source) notes.push('Starbase and Crafting Hab consumption unavailable');
-      else if (['starbase', 'hab', 'extraction'].includes(source)) notes.push(`${sourceNames.get(source)} consumption data unavailable`);
+      else if (['starbase', 'hab', 'extraction'].includes(source)) notes.push(`${processNames.get(source)} consumption data unavailable`);
     } else if (coverage && (!source || source === 'starbase' || source === 'hab')) {
       const crafting = coverage.crafting;
       notes.push('Crafting uses base recipe yields');
@@ -142,10 +141,10 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
       if (crafting.importing) notes.push('Importing crafting output…');
       else if (crafting.missing) notes.push('Some crafting output quantities are unavailable');
     }
-    if (coverage?.stakes && (!source || stakeSources.has(source))) {
+    if (coverage?.stakes && (!source || stakeProcesses.has(source))) {
       const stakes = coverage.stakes;
       const firstRecorded = rows.reduce((first, row) =>
-        stakeSources.has(row.source) && (!first || row.date < first) ? row.date : first, null);
+        stakeProcesses.has(row.source) && (!first || row.date < first) ? row.date : first, null);
       notes.push(firstRecorded ? `Partial Claim Stake history · first recorded ${firstRecorded} UTC` : 'Partial Claim Stake history');
       notes.push(consumption ? 'Claim Stake usage measured from net decreases' : 'Claim Stake output measured from net increases');
       if (stakes.warning) {
@@ -213,68 +212,69 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
   }
 
   function renderHistory() {
-    const { start, end, label } = C4MiningCharts.miningPeriod(new Date().toISOString(), filters.period.value);
-    const first = new Date(start).toISOString().slice(0, 10);
-    const last = new Date(end).toISOString().slice(0, 10);
-    const rows = matchingRows(result, filters).filter(row => row.date >= first && row.date <= last);
-    const feeRows = rows.filter(row => row.cargoId === C4Production.feeAsset);
-    const { items, total, activeDays } = C4Production.summarizeProduction(rows.filter(row => row.cargoId !== C4Production.feeAsset));
-    const { items: feeItems } = C4Production.summarizeProduction(feeRows);
-    renderStatus(rows);
-    const source = filters.source.value;
-    const stakeOnly = stakeSources.has(source);
-    const rounding = BigInt(Math.floor(activeDays / 2)) * (total < 0n ? -1n : 1n);
-    const average = activeDays ? (total + rounding) / BigInt(activeDays) : 0n;
-    setText(element('avg-label'), stakeOnly || consumption ? 'Avg. per Recorded Day' : 'Daily Average');
-    setText(element('avg-value'), activeDays ? formatWholeNumber(average) : '—');
-    setText(element('avg-note'), activeDays ? `Across ${activeDays} active UTC ${activeDays === 1 ? 'day' : 'days'}` : 'Units per active day');
+    const period = C4MiningCharts.miningPeriod(new Date().toISOString(), filters.period.value);
+    const dates = C4ReportCharts.datesInPeriod(period);
+    const rows = matchingRows(result, filters).filter(row => row.date >= dates[0] && row.date <= dates.at(-1));
+    const process = filters.process.value;
+    const stakeOnly = stakeProcesses.has(process);
+    const coverage = result?.coverage;
+    const partialProcesses = new Set();
+    if (coverage?.scanning.importing || coverage?.scanning.error) partialProcesses.add('scanning');
+    if (coverage?.mining.error || (coverage?.mining && !coverage.mining.imported)) partialProcesses.add('mining');
+    if (coverage?.crafting?.importing || coverage?.crafting?.error || coverage?.crafting?.missing) {
+      partialProcesses.add('starbase');
+      partialProcesses.add('hab');
+    }
+    const incomplete = process ? partialProcesses.has(process) : partialProcesses.size > 0;
+    const chartRows = rows.map(row => ({
+      ...row, partial: stakeProcesses.has(row.source) || activityProcesses.has(row.source),
+    }));
+    const materialRows = chartRows.filter(row => row.cargoId !== C4Production.feeAsset);
+    const fees = chartRows.filter(row => row.cargoId === C4Production.feeAsset);
+    const { items, total, activeDays } = C4Production.summarizeProduction(materialRows);
+    renderStatus(materialRows);
+
+    const dayLabel = `${dates.length} UTC ${dates.length === 1 ? 'date' : 'dates'}`;
+    setText(element('avg-label'), 'Daily Average');
+    setText(element('avg-value'), activeDays ? formatDecimal(Number(total) / dates.length) : '—');
+    setText(element('avg-note'), 'Selected period · ' + dayLabel);
     setText(element('total-value'), activeDays ? formatWholeNumber(total) : '—');
     const totalLabel = consumption
       ? stakeOnly ? 'Recorded Net Consumption' : 'Recorded Resource Consumption'
       : stakeOnly ? 'Recorded Net Output' : 'Production';
     setText(element('total-label'), totalLabel);
-    setText(element('total-note'), label);
+    setText(element('total-note'), period.label);
     setText(element('top-value'), items[0]?.name ?? '—');
     setText(element('top-note'), 'Highest recorded volume');
     setText(element('count-value'), formatWholeNumber(items.length));
     setText(element('count-note'), consumption ? 'Resources with recorded usage' : 'Items with recorded output');
 
-    chartGrid.replaceChildren();
     for (const button of buttons) {
       const active = button.dataset.c4ProductionChart === chart;
       button.classList.toggle('active', active);
       button.setAttribute('aria-pressed', String(active));
     }
-    if (!items.length && !feeItems.length) {
-      const empty = document.createElement('div');
-      empty.className = 'chart-empty';
-      empty.textContent = error && !result ? error : request && !result
-        ? `Loading ${report}…` : `No recorded ${consumption ? 'consumption' : 'output'} for this selection.`;
-      chartGrid.append(empty);
-      return;
-    }
-    const dates = [];
-    for (let day = Math.floor(start / dayMs) * dayMs; day <= end; day += dayMs) {
-      dates.push(new Date(day).toISOString().slice(0, 10));
-    }
-    const coverage = result.coverage;
-    const partialSources = new Set();
-    if (coverage?.scanning.importing || coverage?.scanning.error) partialSources.add('scanning');
-    if (coverage?.mining.error) partialSources.add('mining');
-    if (coverage?.crafting?.importing || coverage?.crafting?.error) { partialSources.add('starbase'); partialSources.add('hab'); }
-    const incomplete = source ? partialSources.has(source) : partialSources.size > 0;
-    const cards = [...items, ...feeItems].map(({ name, total: quantity, days, sources }, index) => {
-      if (chart === 'pie' && quantity > 0n && [...sources.values()].every(value => value >= 0n)) return createCraftingPieCard({
-        starbase: name, ariaLabel: `${name} by source`, total: quantity, unit: index >= items.length ? 'nZINK' : 'units',
-        slices: [...sources].map(([id, total]) => ({ total, label: sourceNames.get(id), color: sourceColors.get(id) })),
-      });
-      const partial = incomplete || [...sources.keys()].some(id => stakeSources.has(id) || activitySources.has(id));
-      return createMiningDailyBarCard({
-        resource: name, total: quantity, periodLabel: label, signed: consumption,
-        days: dates.map(date => ({ label: date + ' UTC', value: days.get(date) ?? (partial ? null : 0n), incomplete: partial })),
-      }, index);
+    const labels = C4ReportCharts.reportLabels(rows, result?.labels);
+    const rawIds = new Set(result?.rawMaterialIds ?? []);
+    const rawMaterials = materialRows.filter(row => rawIds.has(row.cargoId));
+    const otherAssets = materialRows.filter(row => !rawIds.has(row.cargoId));
+    const series = (rows, field, labelsForField, unknown, unit) => ({
+      rows, field, labels: labelsForField, regions: labels.region, unknown, unit,
     });
-    chartGrid.append(...cards);
+    const assetSeries = rows => series(rows, 'cargoId', labels.asset, 'Unknown asset');
+    const other = [assetSeries(otherAssets)];
+    if (fees.length) other.push(series(fees, 'cargoId', labels.asset, 'Network Fees', 'nZINK'));
+    C4ReportCharts.renderSections(chartGrid, [
+      { title: 'Raw Materials', series: [assetSeries(rawMaterials)] },
+      { title: 'Sources', series: [series(materialRows, 'entity', labels.entity, 'No fleet or Claim Stake')] },
+      { title: 'Processes', series: [series(materialRows, 'source', processNames, 'Unknown process')] },
+      { title: consumption ? 'Other Assets' : 'Other Outputs', series: other },
+      { title: 'Planets', series: [series(materialRows, 'planet', labels.planet, 'Unknown planet')] },
+      { title: 'Systems', series: [series(materialRows, 'system', labels.system, 'Unknown system')] },
+    ], period, chart, {
+      signed: consumption, isIncomplete: () => incomplete,
+      empty: error && !result ? error : request && !result ? `Loading ${report}…` : 'No recorded units for this selection.',
+    });
   }
 
   const readReport = consumption ? options => api.getDailyConsumptionTotal(options) : options => api.getDailyProduction(options);
@@ -361,7 +361,7 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
     chart = button.dataset.c4ProductionChart;
     renderHistory();
   });
-  filters.source.append(new Option('All sources', ''), ...availableSources.map(({ id, label }) => new Option(label, id)));
+  filters.process.append(new Option('All processes', ''), ...availableProcesses.map(({ id, label }) => new Option(label, id)));
   filters.period.append(...C4MiningCharts.periods.map(([id, label]) => new Option(label, id)));
   filters.period.value = 'launch';
   panel.classList.add('c4-production-layout');

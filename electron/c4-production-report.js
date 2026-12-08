@@ -2,7 +2,7 @@
   const sources = [
     { id: 'scanning', label: 'Scanning' },
     { id: 'mining', label: 'Mining' },
-    { id: 'extraction', label: 'Claim Stake Extracting' },
+    { id: 'extraction', label: 'Claim Stake Extraction' },
     { id: 'starbase', label: 'Starbase Crafting' },
     { id: 'hab', label: 'Crafting Habs' },
     { id: 'processing', label: 'Claim Stake Processing' },

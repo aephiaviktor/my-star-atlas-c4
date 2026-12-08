@@ -1583,6 +1583,21 @@ select:focus {
   scrollbar-gutter: stable;
 }
 
+.c4-report-sections {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.c4-report-section > summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.c4-report-section > .crafting-chart-grid {
+  margin-top: 12px;
+}
+
 .crafting-chart-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

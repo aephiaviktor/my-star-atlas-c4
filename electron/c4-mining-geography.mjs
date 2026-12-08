@@ -103,6 +103,11 @@ export function createMiningReferenceData() {
   return {
     loadResources,
     loadRegionLabels,
+    async loadRawMaterialIds() {
+      const definitions = await listCargoDefinitions(context);
+      // The C4 cargo catalog assigns minerals and gases to category 2, cultivation resources to 3.
+      return definitions.filter(({ categoryId }) => categoryId === 2 || categoryId === 3).map(({ id }) => String(id));
+    },
     async loadStarbaseInventory(profile) {
       const character = await getCharacterForProfile(context, address(profile), OPTIONS);
       const starbases = await getStarbasePlayersByCharacter(context, character.address, OPTIONS);
