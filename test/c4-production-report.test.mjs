@@ -193,8 +193,8 @@ test('Consumption combines net Claim Stake usage, mining Food returns and scanni
   });
   assert.deepEqual(report.rows.map(row => [row.cargoId, row.source, row.quantity, row.system, row.entity]), [
     ['1', 'mining', '80', 'css', 'fleet:Miner A'],
-    ['2', 'stake-operations', '3', 'css', 'stake:stake'],
-    ['306', 'processing', '92', 'css', 'stake:stake'],
+    ['2', 'claim-stakes', '3', 'css', 'stake:stake'],
+    ['306', 'claim-stakes', '92', 'css', 'stake:stake'],
     [feeAsset, 'scanning', '500', null, 'fleet:Scanner A'],
     [feeAsset, 'scanning', '200', null, 'fleet:Scanner B'],
   ]);
@@ -203,6 +203,55 @@ test('Consumption combines net Claim Stake usage, mining Food returns and scanni
   const { items, total } = summarizeProduction(report.rows.filter(row => row.cargoId !== feeAsset));
   assert.equal(total, 175n);
   assert.deepEqual([...items.find(item => item.name === 'Food').sources], [['mining', 80n]]);
+});
+
+test('Claim Stake costs allocate verified Fuel per stake and UTC day without duplicating consumption', () => {
+  const day = '2026-12-07T04:30:00Z';
+  const nextDay = '2026-12-08T00:01:00Z';
+  const fuel = (stake, quantity, time = day) => ({ stake, quantity, time, cargoId: '2', source: 'stake-operations' });
+  const output = (stake, source, quantity, time = day) => ({ stake, source, quantity, time });
+  const report = consumptionReport({ stakeConsumption: {
+    rows: [
+      fuel('mixed', '2000'),
+      fuel('mixed', '1000', '2026-12-07T23:59:00Z'),
+      { stake: 'mixed', time: day, cargoId: '306', quantity: '17', source: 'processing' },
+      { stake: 'mixed', time: day, cargoId: '20', quantity: '13', source: 'stake-operations' },
+      fuel('mixed', '6', nextDay),
+      fuel('extraction-only', '3'),
+      fuel('processing-only', '9007199254740993'),
+      fuel('rounded', '1'),
+      fuel('no-output', '5'),
+    ],
+    productionRows: [
+      output('mixed', 'extraction', '2000000'),
+      output('mixed', 'processing', '1000000'),
+      output('extraction-only', 'extraction', '1'),
+      output('processing-only', 'processing', '9999'),
+      output('rounded', 'extraction', '1'),
+      output('rounded', 'processing', '2'),
+      output('no-output', 'processing', '0'),
+    ],
+  } });
+  assert.deepEqual(new Set(report.rows.map(row => row.source)), new Set(['claim-stakes']));
+  assert.equal(report.rows.find(row => row.entity === 'stake:mixed' && row.cargoId === '2').quantity, '3000');
+  assert.deepEqual(report.claimStakeCosts.map(cost =>
+    [cost.stake, cost.cargoId, cost.attribution, cost.extraction, cost.processing, cost.unallocated]), [
+    ['mixed', '2', 'shared-fuel', '2000', '1000', '0'],
+    ['mixed', '306', 'processor-input', '0', '17', '0'],
+    ['mixed', '20', 'unattributed', '0', '0', '13'],
+    ['mixed', '2', 'shared-fuel', '0', '0', '6'],
+    ['extraction-only', '2', 'shared-fuel', '3', '0', '0'],
+    ['processing-only', '2', 'shared-fuel', '0', '9007199254740993', '0'],
+    ['rounded', '2', 'shared-fuel', '0', '1', '0'],
+    ['no-output', '2', 'shared-fuel', '0', '0', '5'],
+  ]);
+  assert.deepEqual(report.claimStakeCosts.slice(0, 4).map(cost => cost.basis),
+    ['fuel-allocated-by-output', 'direct-processor-input', 'unallocated', 'unallocated']);
+  const recorded = summarizeProduction(report.rows).total;
+  assert.equal(recorded, report.claimStakeCosts.reduce((sum, cost) =>
+    sum + BigInt(cost.extraction) + BigInt(cost.processing) + BigInt(cost.unallocated), 0n));
+  assert.equal(production.consumptionSources.some(source => ['extraction', 'processing', 'stake-operations'].includes(source.id)), false);
+  assert.equal(sources.filter(source => ['extraction', 'processing'].includes(source.id)).length, 2);
 });
 
 test('Claim Stake hourly production and consumption preserve both sides of the same resource', () => {

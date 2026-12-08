@@ -36,6 +36,10 @@ export function createScanningSync(store, { rpc, decodeEvidence, discoverFleets,
       throw Error('z.ink returned an invalid scan history page');
     }
     const end = page.findIndex(row => row.signature === until || row.slot < startSlot);
+    const next = end === -1 && page.length >= limit ? page.at(-1).signature : null;
+    if (until && !next && page[end]?.signature !== until) {
+      throw Error('z.ink history did not reach the saved scan cursor');
+    }
     const rows = end === -1 ? page : page.slice(0, end);
     const known = new Map(store.findScanTransactions(profile, rows.map(row => row.signature))
       .map(row => [row.signature, row]));
@@ -55,7 +59,7 @@ export function createScanningSync(store, { rpc, decodeEvidence, discoverFleets,
     const oldestTime = rows.findLast(row => row.blockTime != null)?.blockTime;
     return {
       records, first: rows[0]?.signature, oldestAt: oldestTime == null ? null : Number(oldestTime) * 1000,
-      before: end === -1 && page.length >= limit ? rows.at(-1).signature : null,
+      before: next,
     };
   }
 

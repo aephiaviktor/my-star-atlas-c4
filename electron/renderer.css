@@ -1211,6 +1211,16 @@ select:focus {
   overflow-x: auto;
 }
 
+.claim-stake-costs {
+  margin-top: 16px;
+}
+
+.claim-stake-costs-table td:nth-child(n + 5),
+.claim-stake-costs-table th:nth-child(n + 5) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 .claim-stake-gross-table th {
   white-space: normal;
 }

@@ -50,7 +50,7 @@ export function createCraftingBaseline(store, { rpc, decodeEvidence, commitment,
             return a.profileValidationProfile === profile && a.game === game && a.recipe === closure.recipe &&
               a.system === closure.system && a.starbasePlayer === closure.starbasePlayer &&
               (a.craftingHabInstance ?? null) === closure.hab && /^[1-9]\d*$/.test(quantity)
-              ? quantity : null;
+              ? { quantity, startedSlot: eligible[index].slot } : null;
           }
         }
       }
@@ -62,7 +62,15 @@ export function createCraftingBaseline(store, { rpc, decodeEvidence, commitment,
   async function advance(profile, collections) {
     const cached = store.craftingBaseline(profile);
     const closures = collections.filter(row => row.closed === true);
-    const pending = closures.filter(row => !cached.has(row.id));
+    const observations = Map.groupBy(store.craftingProcessObservations(profile), job => job.process);
+    const candidates = new Map(closures.map(row => [row.id, observations.get(row.process)?.filter(job =>
+      job.slot < row.slot && job.endsAt <= Date.parse(row.time) / 1000 &&
+      job.recipe === row.recipe && job.system === row.system && job.starbasePlayer === row.starbasePlayer &&
+      job.hab === row.hab,
+    ) ?? []]));
+    // Revisit old cache entries only where a local process observation could improve them.
+    const pending = closures.filter(row => !cached.has(row.id) ||
+      (cached.get(row.id).startedSlot === null && candidates.get(row.id).length > 0));
     const page = pending.slice(0, JOBS_PER_PASS);
     const results = await Promise.allSettled(page.map(row => findStart(row, profile)));
     const records = [];
@@ -72,15 +80,23 @@ export function createCraftingBaseline(store, { rpc, decodeEvidence, commitment,
         warning ??= result.reason.message;
       } else {
         const id = page[index].id;
-        records.push({ id, quantity: result.value });
-        cached.set(id, result.value);
+        const record = result.value ?? { quantity: cached.get(id)?.quantity ?? null, startedSlot: 0 };
+        records.push({ id, ...record });
+        cached.set(id, record);
       }
     }
     if (records.length) store.saveCraftingBaseline(profile, records);
     return {
       requested: closures.flatMap(row => {
-        const batches = cached.get(row.id);
-        return batches ? [{ ...row, batches }] : [];
+        const start = cached.get(row.id);
+        if (!start?.quantity) return [];
+        // The account address can be reused after cancellation or closure. A snapshot
+        // must be strictly inside this job's lifetime before it can replace the request.
+        const captured = start.startedSlot > 0
+          ? candidates.get(row.id).filter(job => job.slot > start.startedSlot)
+          : [];
+        const batches = captured.length === 1 ? captured[0].quantity : start.quantity;
+        return [{ ...row, batches, basis: captured.length === 1 ? 'observed' : 'submitted' }];
       }),
       baselinePending: pending.length > records.length,
       baselineWarning: warning,

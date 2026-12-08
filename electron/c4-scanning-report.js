@@ -7,7 +7,7 @@ function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {}
   requestedFleet = '', now = Date.now(), period = 30, { regionFilter = '', patternFilter = '' } = {}) {
   const range = period === 'launch' ? period : [7, 14, 30].includes(Number(period)) ? Number(period) : 30;
   const today = Math.floor(now / DAY_MS) * DAY_MS;
-  const cutoff = range === 'launch' ? PTR_LAUNCH_DAY : today - (range - 1) * DAY_MS;
+  const cutoff = range === 'launch' ? PTR_LAUNCH_DAY : Math.max(PTR_LAUNCH_DAY, today - (range - 1) * DAY_MS);
   const dateLabel = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', timeZone: 'UTC' });
   const days = new Map();
   const fleets = new Map();
@@ -66,6 +66,7 @@ function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {}
   const loot = new Map();
   const lootByRarity = new Map();
   const dailyLoot = new Map();
+  const missingLootDates = new Set();
   const dailyFees = new Map();
   const selectedEvents = fleetEvents.filter(({ event, day }) => day >= cutoff && matchesPattern(event));
   for (const { event, value, day, regionId } of selectedEvents) {
@@ -82,7 +83,10 @@ function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {}
       case 'recovery': {
         recoveries += 1;
         const receipt = receipts.get(event.id);
-        if (!receipt) break;
+        if (!receipt) {
+          missingLootDates.add(new Date(day).toISOString().slice(0, 10));
+          break;
+        }
         verifiedReceipts += 1;
         const { cargoId } = receipt;
         const quantity = BigInt(receipt.quantity);
@@ -157,6 +161,7 @@ function scanningReport({ scans, checkedAt, receipts = new Map(), resources = {}
     dailyFees: [...dailyFees.values()].map(row => ({ ...row, quantity: row.quantity.toString() })),
     breakdowns: buildScanBreakdowns({ events: selectedEvents, xpAwards: selectedAwards, days: dailyRows, receipts, resources, patternNames }),
     dailyLoot: [...dailyLoot.values()].map(row => ({ ...row, quantity: String(row.quantity) })),
+    missingLootDates: [...missingLootDates].sort(),
     loot: lootItems(loot),
     lootByRarity: Object.fromEntries([...lootByRarity].map(([rarity, quantities]) => [rarity, lootItems(quantities)])),
     fleets: [...fleets.values()].map(({ value, label, total, instanceSlot }) => ({

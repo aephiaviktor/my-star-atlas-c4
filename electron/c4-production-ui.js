@@ -21,12 +21,16 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
   const filterNote = element('filter-note');
   const rateSection = document.querySelector('#c4-claim-stake-rates').content.firstElementChild.cloneNode(true);
   chartGrid.after(rateSection);
+  const costSection = consumption
+    ? document.querySelector('#c4-claim-stake-costs').content.firstElementChild.cloneNode(true)
+    : null;
+  if (costSection) rateSection.before(costSection);
   const rateFilters = filtersFrom(rateSection);
   const rateNote = rateSection.querySelector('[role="status"]');
   const rateContent = rateSection.querySelector('.claim-stake-gross-content');
   const availableProcesses = consumption ? C4Production.consumptionSources : C4Production.sources;
   const processNames = new Map(availableProcesses.map(({ id, label }) => [id, label]));
-  const stakeProcesses = new Set(consumption ? ['processing', 'stake-operations'] : ['extraction', 'processing']);
+  const stakeProcesses = new Set(consumption ? [C4Production.claimStakesSource] : ['extraction', 'processing']);
   const activityProcesses = new Set(['cargo', 'combat', 'maintenance', 'upgrading']);
   const fleetActivityAssets = {
     combat: [{ id: '0', label: 'Ammunition' }, { id: '2', label: 'Fuel' }, { id: '3', label: 'Repair Kit' }],
@@ -35,6 +39,7 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
   let chart = 'bar';
   let identity, result, error, request, timer;
   let rateResult, rateError, rateRequest;
+  let visibleStakeCosts = [];
 
   function setOptions(select, entries, allLabel) {
     const selected = select.value;
@@ -134,7 +139,9 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
       if (mining.error) {
         notes.push('Mining history incomplete');
         details.push(mining.error);
-      } else if (!mining.imported) notes.push('Select Refresh data to import fleet history');
+      } else if (!mining.checkedAt) notes.push('Select Refresh data to import fleet history');
+      else notes.push(`Fleet history synced ${mining.checkedAt.slice(0, 16).replace('T', ' ')} UTC`);
+      if (mining.missingDates?.length) notes.push('Ambiguous mining unloads excluded');
     }
     if (consumption && coverage) {
       if ((!source || source === 'mining') && (!asset || asset === '0' || asset === '1') &&
@@ -164,16 +171,16 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
         if (!source || source === 'upgrading') details.push('Upgrading uses observed contributions and installation refunds.');
       }
       if (!source) notes.push('Starbase and Crafting Hab consumption unavailable');
-      else if (['starbase', 'hab', 'extraction'].includes(source)) notes.push(`${processNames.get(source)} consumption data unavailable`);
+      else if (['starbase', 'hab'].includes(source)) notes.push(`${processNames.get(source)} consumption data unavailable`);
     } else if (coverage && (!source || source === 'starbase' || source === 'hab')) {
       const crafting = coverage.crafting;
-      notes.push('Crafting uses base recipe yields');
+      notes.push('Crafting uses current recipe yields and estimates output from submitted batches when capture is unavailable');
       if (crafting.error) {
         notes.push('Crafting history incomplete');
         details.push(crafting.error);
       }
       if (crafting.importing) notes.push('Importing crafting output…');
-      else if (crafting.missing) notes.push('Some crafting output quantities are unavailable');
+      else if (crafting.missingDates?.length) notes.push('Some crafting output quantities are unavailable');
     }
     if (coverage?.stakes && (!source || stakeProcesses.has(source))) {
       const stakes = coverage.stakes;
@@ -187,7 +194,7 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
       } else if (stakes.pending) notes.push('Verifying Claim Stake settlements…');
       else if (stakes.status && stakes.status !== 'watching' && source) notes.push('Waiting for finalized account updates');
       details.push(consumption
-        ? 'Verified net inventory decreases are counted as usage. Fuel and other shared inputs appear under Claim Stake Operations.'
+        ? 'Verified net inventory decreases are counted as usage. Open the Claim Stake cost allocation table to see attribution and allocated units.'
         : 'Verified net inventory increases are counted as extraction or processing based on the installed buildings.');
       details.push('Missing observations or multiple writes between snapshots can leave gaps.');
     }
@@ -245,21 +252,53 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
     rateContent.append(table);
   }
 
+  function renderStakeCosts() {
+    if (!costSection?.open || costSection.hidden) return;
+    const body = costSection.querySelector('tbody');
+    const assetNames = new Map(C4Production.assetOptions(visibleStakeCosts.map(({ row }) => row)).map(({ id, label }) => [id, label]));
+    const tableRows = visibleStakeCosts.map(({ cost, row }) => {
+      const tr = document.createElement('tr');
+      const stake = row.entityName === 'Claim Stake' ? `Claim Stake · ${cost.stake.slice(0, 8)}` : row.entityName;
+      const values = [cost.date, stake, assetNames.get(cost.cargoId), C4Production.claimStakeTags[cost.attribution],
+        ...[cost.quantity, cost.extraction, cost.processing, cost.unallocated].map(units => formatWholeNumber(BigInt(units)))];
+      for (const value of values) tr.insertCell().textContent = value;
+      tr.cells[1].title = cost.stake;
+      if (cost.basis === 'fuel-allocated-by-output') {
+        tr.cells[3].title = `Fuel allocated by output · ${formatWholeNumber(BigInt(cost.extractionOutput))} Extraction units · ${formatWholeNumber(BigInt(cost.processingOutput))} Processing units`;
+      }
+      return tr;
+    });
+    body.replaceChildren(...tableRows);
+  }
+
+  costSection?.addEventListener('toggle', renderStakeCosts);
+
   function renderHistory() {
     const period = C4MiningCharts.miningPeriod(new Date().toISOString(), filters.period.value);
     const dates = C4ReportCharts.datesInPeriod(period);
     const rows = matchingRows(result, filters).filter(row => row.date >= dates[0] && row.date <= dates.at(-1));
+    if (costSection) {
+      const visible = new Map(rows.filter(row => row.source === C4Production.claimStakesSource)
+        .map(row => [C4Production.claimStakeCostKey(row), row]));
+      visibleStakeCosts = (result?.claimStakeCosts ?? []).flatMap(cost => {
+        const row = visible.get(C4Production.claimStakeCostKey(cost));
+        return row ? [{ cost, row }] : [];
+      }).sort((a, b) => b.cost.date.localeCompare(a.cost.date) || a.row.entityName.localeCompare(b.row.entityName));
+      costSection.hidden = !visibleStakeCosts.length;
+      renderStakeCosts();
+    }
     const process = filters.process.value;
     const stakeOnly = stakeProcesses.has(process);
     const coverage = result?.coverage;
-    const partialProcesses = new Set();
-    if (coverage?.scanning.importing || coverage?.scanning.error) partialProcesses.add('scanning');
-    if (coverage?.mining.error || (coverage?.mining && !coverage.mining.imported)) partialProcesses.add('mining');
-    if (coverage?.crafting?.importing || coverage?.crafting?.error || coverage?.crafting?.missing) {
-      partialProcesses.add('starbase');
-      partialProcesses.add('hab');
-    }
-    const incomplete = process ? partialProcesses.has(process) : partialProcesses.size > 0;
+    const scan = !process || process === 'scanning' ? coverage?.scanning : null;
+    const mining = !process || process === 'mining' ? coverage?.mining : null;
+    const crafting = !process || process === 'starbase' || process === 'hab' ? coverage?.crafting : null;
+    const missingDates = new Set([
+      ...(scan?.missingLootDates ?? []), ...(mining?.missingDates ?? []), ...(crafting?.missingDates ?? []),
+    ]);
+    const incomplete = scan?.importing || scan?.error || (mining && (mining.error || !mining.checkedAt)) ||
+      crafting?.importing || crafting?.error;
+    const fleetSyncDay = mining?.checkedAt?.slice(0, 10);
     const chartRows = rows.map(row => ({
       ...row, partial: stakeProcesses.has(row.source) || activityProcesses.has(row.source) ||
         (consumption && row.source === 'mining' && row.cargoId === C4Production.fuelAsset),
@@ -272,7 +311,7 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
     const dayLabel = `${dates.length} UTC ${dates.length === 1 ? 'date' : 'dates'}`;
     setText(element('avg-label'), 'Daily Average');
     setText(element('avg-value'), activeDays ? formatDecimal(Number(total) / dates.length) : '—');
-    setText(element('avg-note'), 'Selected period · ' + dayLabel);
+    setText(element('avg-note'), 'Recorded units over ' + dayLabel);
     setText(element('total-value'), activeDays ? formatWholeNumber(total) : '—');
     const totalLabel = consumption
       ? stakeOnly ? 'Recorded Net Consumption' : 'Recorded Resource Consumption'
@@ -307,7 +346,8 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
       { title: 'Planets', series: [series(materialRows, 'planet', labels.planet, 'Unknown planet')] },
       { title: 'Systems', series: [series(materialRows, 'system', labels.system, 'Unknown system')] },
     ], period, chart, {
-      signed: consumption, isIncomplete: () => incomplete,
+      signed: consumption, isIncomplete: date => incomplete || missingDates.has(date) ||
+        (fleetSyncDay && date > fleetSyncDay),
       empty: error && !result ? error : request && !result ? `Loading ${report}…` : 'No recorded units for this selection.',
     });
   }

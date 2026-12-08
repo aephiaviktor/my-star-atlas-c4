@@ -79,7 +79,7 @@ export async function readCraftingOutput(store, profile, collections, loadRecipe
 
 export function resolveCraftingUnits(rows, definitions, { includeItems = false } = {}) {
   const output = [];
-  for (const { id, time, source, system, recipe, batches } of rows) {
+  for (const { id, time, source, system, recipe, batches, basis } of rows) {
     const definition = definitions.get(recipe);
     if (!definition) continue;
     const unitsPerBatch = definition.outputs.reduce((sum, item) => sum + item.quantityRaw, 0n);
@@ -88,6 +88,7 @@ export function resolveCraftingUnits(rows, definitions, { includeItems = false }
     output.push({
       id, time, source, system, recipe, recipeName: definition.name,
       quantity: (batchCount * unitsPerBatch).toString(),
+      ...(basis && { basis }),
       ...(includeItems && {
         items: definition.outputs.map(item => ({
           cargoId: String(item.id), name: item.name, quantity: (batchCount * item.quantityRaw).toString(),

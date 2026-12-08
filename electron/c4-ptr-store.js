@@ -45,7 +45,7 @@ class PtrStore {
         PRIMARY KEY (profile, id)
       );
       CREATE TABLE IF NOT EXISTS crafting_baseline (
-        profile TEXT NOT NULL, id TEXT NOT NULL, requested_batches TEXT,
+        profile TEXT NOT NULL, id TEXT NOT NULL, requested_batches TEXT, started_slot INTEGER,
         PRIMARY KEY (profile, id)
       );
       CREATE TABLE IF NOT EXISTS crafting_output (
@@ -90,6 +90,10 @@ class PtrStore {
     const fleetColumns = this.db.prepare('PRAGMA table_info(fleet)').all();
     if (!fleetColumns.some(column => column.name === 'label')) {
       this.db.exec('ALTER TABLE fleet ADD COLUMN label TEXT');
+    }
+    const baselineColumns = this.db.prepare('PRAGMA table_info(crafting_baseline)').all();
+    if (!baselineColumns.some(column => column.name === 'started_slot')) {
+      this.db.exec('ALTER TABLE crafting_baseline ADD COLUMN started_slot INTEGER');
     }
     const receiptColumns = this.db.prepare('PRAGMA table_info(scan_receipt)').all();
     if (!receiptColumns.some(column => column.name === 'region_id')) {
@@ -375,14 +379,17 @@ class PtrStore {
   }
 
   craftingBaseline(profile) {
-    const rows = this.db.prepare('SELECT id, requested_batches FROM crafting_baseline WHERE profile = ?').all(profile);
-    return new Map(rows.map(row => [row.id, row.requested_batches]));
+    const rows = this.db.prepare('SELECT id, requested_batches, started_slot FROM crafting_baseline WHERE profile = ?').all(profile);
+    return new Map(rows.map(row => [row.id, { quantity: row.requested_batches, startedSlot: row.started_slot }]));
   }
 
   saveCraftingBaseline(profile, rows) {
-    const insert = this.db.prepare('INSERT OR IGNORE INTO crafting_baseline VALUES (?, ?, ?)');
+    const insert = this.db.prepare(`
+      INSERT INTO crafting_baseline (profile, id, requested_batches, started_slot) VALUES (?, ?, ?, ?)
+      ON CONFLICT (profile, id) DO UPDATE SET requested_batches = excluded.requested_batches, started_slot = excluded.started_slot
+    `);
     this.write(() => {
-      for (const { id, quantity } of rows) insert.run(profile, id, quantity);
+      for (const { id, quantity, startedSlot } of rows) insert.run(profile, id, quantity, startedSlot);
     });
   }
 

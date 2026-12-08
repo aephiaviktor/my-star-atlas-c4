@@ -147,10 +147,9 @@ if (!app.requestSingleInstanceLock()) {
       const report = await ptr.readCraftingActivity(profile, references.loadCraftingBudget, {
         force: options.force === true, backfill: options.backfill === true,
       });
-      const { readCraftingOutput, resolveCraftingUnits } = await import('./c4-crafting-output.mjs');
+      const { resolveCraftingUnits } = await import('./c4-crafting-output.mjs');
       const { collections, ...history } = report;
-      const [output, { requested, baselinePending, baselineWarning }, processing] = await Promise.all([
-        forProduction ? null : readCraftingOutput(ptrStore, profile, collections, references.loadCraftingRecipes),
+      const [{ requested, baselinePending, baselineWarning }, processing] = await Promise.all([
         ptr.readCraftingBaseline(profile, collections),
         forProduction ? null : ptr.readClaimStakeResources(profile, references.loadClaimStakeBuildingCatalog, {
           force: options.force === true,
@@ -169,7 +168,7 @@ if (!app.requestSingleInstanceLock()) {
         processingRows.some(row => !row.recipeName) ? references.loadResources() : {},
       ]);
       return {
-        ...history, ...output, baselines, baselineUnavailable, baselinePending, baselineWarning, geography,
+        ...history, baselines, baselineUnavailable, baselinePending, baselineWarning, geography,
         processing: processing && { ...processing, planets, rows: processingRows.map(row => ({
           ...row, recipeName: row.recipeName ?? resources[row.cargoId] ?? `Cargo #${row.cargoId}`,
         })) },
@@ -363,7 +362,7 @@ if (!app.requestSingleInstanceLock()) {
         rawMaterialIds,
         coverage: {
           scanning: { error: scanning.error, importing: scanning.needsBackfill, retry: scanning.retryBackfill },
-          mining: { error: mining.error ?? mining.syncWarning, imported: Boolean(mining.historyCheckedAt) },
+          mining: { error: mining.error ?? mining.syncWarning, checkedAt: mining.historyCheckedAt },
           stakes: { warning: stakeConsumption.warning, pending: stakeConsumption.pending, status: stakeConsumption.status },
           activities: {
             warning: activityConsumption.warning, pending: activityConsumption.pending,
@@ -410,15 +409,16 @@ if (!app.requestSingleInstanceLock()) {
         coverage: {
           scanning: {
             error: scanning.error, importing: scanning.needsBackfill, retry: scanning.retryBackfill, recoveries: scanning.recoveries,
-            verified: scanning.verifiedReceipts,
+            verified: scanning.verifiedReceipts, missingLootDates: scanning.missingLootDates,
           },
           mining: {
-            error: mining.error ?? mining.syncWarning, imported: Boolean(mining.historyCheckedAt),
+            error: mining.error ?? mining.syncWarning, checkedAt: mining.historyCheckedAt,
+            missingDates: mining.issues?.map(issue => issue.time.slice(0, 10)),
           },
           crafting: {
             error: crafting.error ?? crafting.warning ?? crafting.baselineWarning,
             importing: (crafting.needsBackfill && !crafting.warning) || (crafting.baselinePending && !crafting.baselineWarning),
-            missing: crafting.baselineUnavailable?.length ?? 0,
+            missingDates: crafting.baselineUnavailable?.map(row => row.time.slice(0, 10)),
           },
           stakes: {
             warning: stakeProduction.error ?? stakeProduction.warning,

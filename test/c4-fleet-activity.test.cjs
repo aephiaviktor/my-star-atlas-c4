@@ -149,13 +149,14 @@ test('recreated fleets start unclassified and scanning filters distinguish their
   assert.equal(roles.get('fleet').creationSignature, 'second');
   const report = scanningReport({ scans, checkedAt: time }, '["fleet","second"]', Date.parse(time));
   assert.deepEqual(report.fleets.map(({ label }) => label), ['SF-01 · 100', 'SF-01 · 104']);
-  assert.equal(report.days.length, 30);
+  assert.equal(report.days[0].isoDate, '2026-11-21');
   assert.equal(report.days.at(-1).value, 1);
   assert.equal(report.total, 1);
   assert.equal(report.recoveries, 0);
   const allFleets = scanningReport({ scans, checkedAt: time }, '', Date.parse(time));
   assert.equal(allFleets.total, 2);
   assert.equal(allFleets.recoveries, 1);
+  assert.deepEqual(allFleets.missingLootDates, [time.slice(0, 10)]);
 });
 
 test('scan outcomes follow the signal sequence across role changes and report receipts on recovery day', () => {

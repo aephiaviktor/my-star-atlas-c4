@@ -253,6 +253,9 @@ export function createClaimStakeProcessing(store, { rpc, url, decodeEvidence, co
       const { remaining, warning } = await verifyPending(owner, loadCatalog);
       return {
         rows: disposed ? [] : store.claimStakeResources(owner, kind),
+        ...(kind === 'consumption' && {
+          productionRows: disposed ? [] : store.claimStakeResources(owner, 'production'),
+        }),
         pending: remaining && !warning,
         status: watcher.status(),
         warning,

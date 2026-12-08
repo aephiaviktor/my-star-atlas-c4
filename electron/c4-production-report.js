@@ -9,9 +9,15 @@
   ];
   const feeAsset = 'network-fees';
   const fuelAsset = '2';
+  const claimStakesSource = 'claim-stakes';
+  const claimStakeTags = {
+    'shared-fuel': 'Shared Fuel',
+    'processor-input': 'Processor input',
+    unattributed: 'Unattributed',
+  };
   const consumptionSources = [
-    ...sources,
-    { id: 'stake-operations', label: 'Claim Stake Operations' },
+    ...sources.filter(source => source.id !== 'extraction' && source.id !== 'processing'),
+    { id: claimStakesSource, label: 'Claim Stakes' },
     { id: 'cargo', label: 'Cargo' },
     { id: 'combat', label: 'Combat' },
     { id: 'maintenance', label: 'Maintenance' },
@@ -40,14 +46,14 @@
       if (stake.planetId && stake.planet) planets.set(stake.planetId, stake.planet);
     }
 
-    function add({ date, cargoId, name, quantity, region, system, planet, source, recipe, recipeName, fleet, stake, basis }) {
+    function add({ date, cargoId, name, quantity, region, system, planet, source, recipe, recipeName, fleet, stake, basis, attribution }) {
       const units = BigInt(quantity);
       if (signed ? units === 0n : units <= 0n) return;
       const item = String(cargoId);
       const regionId = region ?? systems.get(system)?.region;
       const location = regionId != null && regionId !== 'unresolved' ? String(regionId) : null;
       const entity = stake ? 'stake:' + stake : fleet ? 'fleet:' + fleet : null;
-      const key = JSON.stringify([date, item, location, system, planet, source, recipe, entity, basis]);
+      const key = JSON.stringify([date, item, location, system, planet, source, recipe, entity, basis, attribution]);
       const row = rows.get(key);
       if (row) row.quantity += units;
       else rows.set(key, {
@@ -56,6 +62,7 @@
         recipe: recipe ?? null, recipeName: recipeName ?? null, entity,
         entityName: stake ? stakes.get(stake)?.name ?? 'Claim Stake' : fleet ?? null,
         ...(basis ? { basis } : {}),
+        ...(attribution ? { attribution } : {}),
       });
     }
 
@@ -72,7 +79,7 @@
     for (const row of crafting?.baselines ?? []) {
       const date = new Date(row.time).toISOString().slice(0, 10);
       for (const item of row.items) add({
-        ...item, date, system: row.system, source: row.source, recipe: row.recipe, recipeName: row.recipeName,
+        ...item, date, system: row.system, source: row.source, recipe: row.recipe, recipeName: row.recipeName, basis: row.basis,
       });
     }
     for (const evidence of [stakeProduction, activityConsumption]) {
@@ -95,9 +102,14 @@
     const miningSupplies = mining && {
       ...mining, entries: mining.entries?.filter(row => String(row.resource) !== fuelAsset),
     };
-    const report = productionReport({
-      mining: miningSupplies, stakeProduction: stakeConsumption, activityConsumption, signed: true,
-    });
+    const stakeUsage = stakeConsumption && { ...stakeConsumption, rows: (stakeConsumption.rows ?? []).map(row => ({
+      ...row,
+      source: claimStakesSource,
+      attribution: String(row.cargoId) === fuelAsset ? 'shared-fuel' :
+        row.source === 'processing' ? 'processor-input' : 'unattributed',
+    })) };
+    const report = productionReport({ mining: miningSupplies, stakeProduction: stakeUsage, activityConsumption, signed: true });
+    report.claimStakeCosts = allocateClaimStakeCosts(report.rows, stakeConsumption?.productionRows);
     for (const row of scanning?.dailyFees ?? []) {
       report.rows.push({
         date: row.isoDate, cargoId: feeAsset, name: 'Network Fees (nZINK)',
@@ -107,6 +119,57 @@
     }
     report.fleets = activityConsumption?.fleets ?? [];
     return report;
+  }
+
+  const claimStakeCostKey = ({ date, entity, cargoId, attribution }) => JSON.stringify([date, entity, cargoId, attribution]);
+
+  function allocateClaimStakeCosts(rows, productionRows = []) {
+    const output = new Map();
+    for (const { stake, time, quantity, source } of productionRows) {
+      if (!stake || (source !== 'extraction' && source !== 'processing')) continue;
+      const key = JSON.stringify([new Date(time).toISOString().slice(0, 10), stake]);
+      if (!output.has(key)) output.set(key, { extraction: 0n, processing: 0n });
+      output.get(key)[source] += BigInt(quantity);
+    }
+
+    // Earnings can price these allocations by asset and UTC day without changing observed consumption totals.
+    const daily = new Map();
+    for (const row of rows) {
+      if (row.source !== claimStakesSource || !row.entity?.startsWith('stake:')) continue;
+      const key = claimStakeCostKey(row);
+      if (!daily.has(key)) daily.set(key, { ...row, quantity: 0n });
+      daily.get(key).quantity += BigInt(row.quantity);
+    }
+    return [...daily.values()].map(({ date, entity, cargoId, attribution, quantity }) => {
+      const stake = entity.slice('stake:'.length);
+      const recorded = output.get(JSON.stringify([date, stake]));
+      let extraction = 0n;
+      let processing = 0n;
+      let basis = 'unallocated';
+      if (attribution === 'processor-input') {
+        processing = quantity;
+        basis = 'direct-processor-input';
+      } else if (attribution === 'shared-fuel' && recorded) {
+        const total = recorded.extraction + recorded.processing;
+        if (total > 0n) {
+          // Round once per stake and UTC day, and carry the remainder to Processing.
+          extraction = (quantity * recorded.extraction + total / 2n) / total;
+          processing = quantity - extraction;
+          basis = 'fuel-allocated-by-output';
+        }
+      }
+      return {
+        date, entity, stake, cargoId, attribution, basis,
+        quantity: String(quantity),
+        extraction: String(extraction),
+        processing: String(processing),
+        unallocated: String(quantity - extraction - processing),
+        ...(basis === 'fuel-allocated-by-output' && {
+          extractionOutput: String(recorded.extraction),
+          processingOutput: String(recorded.processing),
+        }),
+      };
+    });
   }
 
   const isAssetName = name => Boolean(name) && !/^(?:Cargo|Resource) #/.test(name);
@@ -199,6 +262,7 @@
   const claimStakeUnitsPerHour = raw => Number(raw) * 3600 / 1024;
   const model = {
     productionReport, consumptionReport, summarizeProduction, assetOptions, sources, consumptionSources, feeAsset, fuelAsset,
+    claimStakesSource, claimStakeTags, claimStakeCostKey,
     claimStakeRateReport, summarizeClaimStakeRates, claimStakeUnitsPerHour,
   };
   if (typeof module === 'object') module.exports = model;

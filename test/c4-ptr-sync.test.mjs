@@ -560,6 +560,19 @@ test('scan history discovers scanner accounts and backfills without advancing th
   assert.deepEqual(store.history(profile), []);
   assert.equal(store.checkedAt(profile), archiveTime);
   assert.equal(store.fleets(profile).find(row => row.address === fleet).cursor, 'unreachable-cursor');
+
+  const newScan = { signature: 'newest-scan', slot: PTR_START_SLOT + 102, blockTime: cutoff, err: null };
+  const fullHistory = [...history];
+  history.splice(0, history.length, newScan, fullHistory.at(-1));
+  const truncated = await makeSync()(profile, { force: true });
+  assert.equal(truncated.failures, 2);
+  assert.equal(truncated.states.get(signal).head, 'new-scan');
+  assert.equal(store.scanHistory(profile).length, fullHistory.length - 1);
+  history.splice(0, history.length, newScan, ...fullHistory);
+  const recovered = await makeSync()(profile, { force: true });
+  assert.equal(recovered.failures, 1);
+  assert.equal(recovered.states.get(signal).head, 'newest-scan');
+  assert.equal(store.scanHistory(profile).length, fullHistory.length);
 });
 
 test('WebSocket saves the region, rarity and both XP amounts for matching finalized scan receipts', async t => {

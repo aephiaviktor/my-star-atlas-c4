@@ -108,12 +108,14 @@
 
   const notes = [];
   if (!onlyStakes && result.warning) notes.push(result.warning);
-  if (!onlyStakes && issues) notes.push(issues + ' unresolved cargo attribution(s).');
+  if (!onlyStakes && issues.length) notes.push(issues.length + ' unresolved cargo attribution(s).');
   if (!onlyFleets) {
    notes.push('Claim Stake extraction uses measured net inventory increases. History coverage is partial.');
    if (result.stakeExtraction?.warning) notes.push(result.stakeExtraction.warning);
    else if (result.stakeExtraction?.pending) notes.push('Verifying Claim Stake inventory changes…');
   }
+  const missingDates = new Set(issues.map(issue => issue.time.slice(0, 10)));
+  const syncDay = result.historyCheckedAt?.slice(0, 10);
   const series = (field, labelsForField, unknown) => [{ rows, field, labels: labelsForField, regions: labels.region, unknown }];
   root.C4ReportCharts.renderSections(grid, [
    { title: 'Raw Materials', series: series('cargoId', labels.asset, 'Unknown asset') },
@@ -121,7 +123,8 @@
    { title: 'Planets', series: series('planet', labels.planet, 'Unknown planet') },
    { title: 'Systems', series: series('system', labels.system, 'Unknown system') },
   ], period, chart, {
-   isIncomplete: () => !onlyStakes && Boolean(result.historyUnavailable || result.syncWarning),
+   isIncomplete: date => !onlyStakes && (Boolean(result.historyUnavailable || result.syncWarning) ||
+    !syncDay || date > syncDay || missingDates.has(date)),
    empty: 'No recorded mining or extraction for this selection.',
   });
   if (notes.length) {
@@ -254,7 +257,7 @@
     mining: { ...result, geography: geo, claimStakes: { stakes }, entries: onlyStakes ? [] : scoped },
     stakeProduction: { ...extraction, rows: stakeRows },
    });
-   renderMiningHistory(grid, result, report, period, state.chart, { onlyFleets, onlyStakes, issues: issues.length });
+   renderMiningHistory(grid, result, report, period, state.chart, { onlyFleets, onlyStakes, issues });
    return;
   }
   grid.replaceChildren();

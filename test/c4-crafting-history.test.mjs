@@ -230,4 +230,21 @@ test('backfill pairs finalized closures to submitted batches, resumes from saved
   assert.equal(store.craftingBaseline(other).size, 0);
   assert.deepEqual(await sync.readCraftingBaseline(profile, legacyRows), resumed);
   assert.equal(processReads, 4);
+
+  const observation = {
+    process, slot: partial.slot, startedAt: started.blockTime, endsAt: completed.blockTime,
+    recipe, system, starbasePlayer: profile, hab, quantity: '120',
+  };
+  store.saveCraftingProcessObservation(profile, {
+    ...observation, slot: older.slot, startedAt: older.blockTime - 100, quantity: '777',
+  });
+  store.saveCraftingProcessObservation(profile, observation);
+  // An installed database can have a previously cached request without its start slot.
+  store.saveCraftingBaseline(profile, [{ id: resumed.requested[0].id, quantity: '100', startedSlot: null }]);
+  const updated = await sync.readCraftingBaseline(profile, collections);
+  assert.deepEqual(updated.requested.map(row => [row.batches, row.basis]), [['120', 'observed']]);
+  assert.equal(resolveCraftingUnits(updated.requested, definitions)[0].quantity, '600');
+  assert.equal(processReads, 5);
+  assert.deepEqual(await sync.readCraftingBaseline(profile, collections), updated);
+  assert.equal(processReads, 5);
 });

@@ -115,6 +115,7 @@ test('verified ticks classify gains and losses before summing daily Claim Stake 
     ['settlement:1:outer:extraction:326', body, system, 'extraction', '326', undefined, '600'],
   ]));
   const consumption = await freshReader.read(profile, loadCatalog, 'consumption');
+  assert.deepEqual(consumption.productionRows, report.rows);
   assert.deepEqual(new Set(consumption.rows.map(row => [row.id, row.source, row.cargoId, row.kind, row.quantity])), new Set([
     ['settlement:1:outer:consumption:10', 'processing', '10', 'consumption', '70'],
     ['settlement:1:outer:consumption:11', 'processing', '11', 'consumption', '40'],

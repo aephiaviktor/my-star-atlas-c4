@@ -434,6 +434,28 @@
             </section>
           </template>
 
+          <template id="c4-claim-stake-costs">
+            <details class="resource-card claim-stake-costs">
+              <summary class="resource-card-title">Claim Stake Consumption and Cost Allocation</summary>
+              <p class="activity-filter-note">Fuel is allocated by recorded output per stake and UTC day. Quantities are net inventory decreases.</p>
+              <div class="claim-stake-gross-content">
+                <table class="fleet-table claim-stake-costs-table" aria-label="Daily Claim Stake consumption and cost allocation">
+                  <thead><tr>
+                    <th scope="col">Date (UTC)</th>
+                    <th scope="col">Claim Stake</th>
+                    <th scope="col">Asset</th>
+                    <th scope="col">Attribution</th>
+                    <th scope="col">Recorded Units</th>
+                    <th scope="col">Extraction</th>
+                    <th scope="col">Processing</th>
+                    <th scope="col">Unallocated</th>
+                  </tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </details>
+          </template>
+
           <div class="production-panel" data-production-panel="consumption">
             <section id="c4-consumption-overview" hidden>
               <div class="activity-filter-bar">

@@ -52,10 +52,11 @@ window.enableC4CraftingUI = () => {
       notes.push('Importing crafting history…');
     }
     if (!processing) {
-      notes.push('Submitted batch quantities × current recipe yield');
-      if (result?.baselineWarning) notes.push('Base output backfill paused. Select Refresh data to retry.');
-      else if (result?.baselinePending) notes.push('Backfilling base recipe output…');
-      else if (missing.length) notes.push('Base output is missing for some jobs.');
+      if (sourceOutputs.some(row => row.basis === 'observed')) notes.push('Captured batches × current recipe yield');
+      if (sourceOutputs.some(row => row.basis === 'submitted')) notes.push('Submitted batches used where capture is unavailable');
+      if (result?.baselineWarning) notes.push('Output backfill paused. Select Refresh data to retry.');
+      else if (result?.baselinePending) notes.push('Backfilling crafting output…');
+      else if (missing.length) notes.push('Output quantities are missing for some jobs.');
     }
     if (processing || !selectedProcess) {
       notes.push('Claim Stake processing uses verified net inventory increases');
@@ -73,7 +74,7 @@ window.enableC4CraftingUI = () => {
     craftingFilterNote.title = error ?? (processing
       ? processingReport?.warning ?? 'Net output is measured from finalized balance changes. Missing observations or multiple writes between snapshots can leave gaps.'
       : result?.warning ?? result?.baselineWarning ??
-        'Base recipe output excludes efficiency modifiers. Values are grouped by the UTC day each job was finalized.');
+        'Captured job batches include crafting efficiency. Submitted batch estimates use the base yield. Output is grouped by the UTC day each job was finalized.');
 
     const reportRows = [
       ...sourceOutputs,
@@ -117,9 +118,9 @@ window.enableC4CraftingUI = () => {
     ], range, chart, {
       empty: error || (processing ? 'No verified processing output in this period.'
         : result?.baselinePending && !result.baselineWarning ? 'Looking up the submitted batches for completed jobs…'
-          : 'No base recipe output for this selection.'),
-      isIncomplete: date => !processing && Boolean(result?.needsBackfill &&
-        (result.catchingUp || result.oldestAt == null || Date.parse(date) < utcDay(result.oldestAt))),
+          : 'No recorded output for this selection.'),
+      isIncomplete: date => !processing && Boolean(result?.warning || result?.baselineWarning ||
+        result?.needsBackfill && (result.catchingUp || result.oldestAt == null || Date.parse(date) <= utcDay(result.oldestAt))),
     });
   }
 
