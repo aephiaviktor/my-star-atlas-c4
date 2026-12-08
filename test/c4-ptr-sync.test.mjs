@@ -36,11 +36,15 @@ test('A finalized mining stop records only the observed Fuel debit, once, on the
   const store = new PtrStore(':memory:');
   t.after(() => store.close());
   const asteroid = key(7);
-  const before = { source: 'cargo', key: fleet, slot: PTR_START_SLOT, fuel: '500', state: 'MineAsteroid', asteroid };
+  const before = { source: 'cargo', key: fleet, slot: PTR_START_SLOT, fuel: '500', state: 'MiningSession', asteroid };
   const after = { source: 'cargo', key: fleet, slot: before.slot + 2, fuel: '480', state: 'Idle', fleetName: 'MF-01' };
   const interval = activityInterval(before, after);
   assert.equal(interval.quantity, '20');
-  assert.equal(activityInterval(before, { ...after, fuel: before.fuel }), null);
+  const legacy = { ...before, state: 'MineAsteroid' };
+  assert.deepEqual(activityInterval(legacy, after), interval);
+  assert.equal(activityInterval(legacy, { ...after, state: 'MiningSession' }), null);
+  const unchangedTank = activityInterval(before, { ...after, fuel: before.fuel });
+  assert.equal(unchangedTank.quantity, '0');
   assert.equal(activityInterval(before, { ...after, state: before.state }), null);
 
   const row = { signature: 'mining-stop', slot: before.slot + 1 };
@@ -51,15 +55,16 @@ test('A finalized mining stop records only the observed Fuel debit, once, on the
   const decoded = { execution: 'Success', time, events: [stop, rentRefund] };
   const record = activityConsumptionEvidence(decoded, interval, profile, row);
   assert.deepEqual(record, { ...row, time, source: 'mining', fleet: 'MF-01', planet: asteroid, cargoId: '2', quantity: '20' });
+  assert.equal(activityConsumptionEvidence(decoded, unchangedTank, profile, row), null);
 
   const cargoTransfer = { ...stop, action: 'TransferCargoToFleet', parameters: { fuelTank: { __option: 'None' } } };
   assert.deepEqual(activityConsumptionEvidence({ ...decoded, events: [stop, cargoTransfer] }, interval, profile, row), record);
   const fuelTransfer = { ...cargoTransfer, parameters: { fuelTank: { __option: 'Some', value: '40' } } };
   const exitAndWarp = { ...decoded, events: [stop, { ...stop, action: 'WarpToCoordinate' }] };
   assert.deepEqual(activityConsumptionEvidence(exitAndWarp, interval, profile, row), record);
-  for (const events of [[stop, fuelTransfer], [stop, stop]]) {
-    assert.equal(activityConsumptionEvidence({ ...decoded, events }, interval, profile, row), null);
-  }
+  assert.deepEqual(activityConsumptionEvidence({ ...decoded, events: [stop, fuelTransfer] }, interval, profile, row),
+    { ...record, quantity: '60' });
+  assert.equal(activityConsumptionEvidence({ ...decoded, events: [stop, stop] }, interval, profile, row), null);
   assert.equal(activityConsumptionEvidence(decoded, { ...interval, asteroid: key(8) }, profile, row), null);
   store.saveConsumptionObservation(profile, after, interval);
   store.finishConsumptionInterval(profile, after, record);
@@ -89,12 +94,27 @@ test('Cargo consumption includes arrival bundled with a freight unload that leav
   assert.deepEqual(projectFleetFuel([load, decoded], [evidence]), [
     { ...evidence, fleet: 'CF-01', system: 'destination' },
   ]);
-  for (const value of ['50', '-50']) {
+  for (const [value, quantity] of [['50', '102'], ['-50', '2']]) {
     const withTankTransfer = { ...decoded, events: [settlement, dock,
       transfer('destination', [], freight, { __option: 'Some', value })] };
-    assert.equal(activityConsumptionEvidence(withTankTransfer, interval, profile, row), null);
+    assert.equal(activityConsumptionEvidence(withTankTransfer, interval, profile, row).quantity, quantity);
   }
   assert.equal(activityConsumptionEvidence({ ...decoded, events: [unload] }, interval, profile, row), null);
+});
+
+test('A Fuel transfer can mask travel burn even when the tank balance increases', () => {
+  const accounts = { fleet, game: ZINK_PTR_GAME_ADDRESS };
+  const settlement = { action: 'TheOneFleetStateHandler', program: sageProgram, accounts, fleetAddress: fleet };
+  const refill = { ...settlement, action: 'TransferCargoToFleet', parameters: { fuelTank: { __option: 'Some', value: '3000' } } };
+  const before = { source: 'cargo', key: fleet, slot: PTR_START_SLOT, fuel: '40621', state: 'MoveSubwarp' };
+  const after = { ...before, slot: before.slot + 1, fuel: '42494', state: 'Docked' };
+  const time = '2026-12-08T12:10:14Z';
+  const interval = activityInterval(before, after);
+  assert.equal(interval.quantity, '-1873');
+  const tx = { execution: 'Success', time, events: [settlement, refill] };
+  const row = { signature: 'refill-arrival', slot: after.slot };
+  assert.equal(activityConsumptionEvidence(tx, interval, profile, row).quantity, '1127');
+  assert.equal(activityConsumptionEvidence({ ...tx, events: [refill] }, interval, profile, row), null);
 });
 
 test('Mining travel is recorded across a refill without importing transaction history', async t => {

@@ -14,7 +14,7 @@ const travelStates = new Set(['MoveWarp', 'MoveSubwarp']);
 const docking = new Set(['DockedToIdle', 'IdleToDocked']);
 const transitions = new Set([...docking, 'TheOneFleetStateHandler']);
 const arrival = new Set(['IdleToDocked', 'TheOneFleetStateHandler']);
-const miningState = 'MineAsteroid';
+const miningStates = new Set(['MineAsteroid', 'MiningSession']);
 const stopMining = 'StopMiningAsteroid';
 const contribute = 'ContributeToStarbaseUpgrade';
 const install = 'InstallStarbaseUpgradeResource';
@@ -29,7 +29,7 @@ const accountTypes = {
       return {
         fuel: String(fleet.fuelTank.amount), state: fleet.state.__kind,
         fleetName: fleet.fleetLabel.replace(/\0+$/, '').trim(),
-        ...(fleet.state.__kind === miningState && { asteroid: fleet.state.fields[0].asteroid }),
+        ...(miningStates.has(fleet.state.__kind) && { asteroid: fleet.state.fields[0].asteroid }),
       };
     },
   },
@@ -50,11 +50,11 @@ export function activityInterval(before, after) {
   if (!before || after.slot <= before.slot) return null;
   if (after.source === 'cargo') {
     const quantity = BigInt(before.fuel) - BigInt(after.fuel);
-    if (quantity <= 0n) return null;
-    if (before.state === miningState && after.state !== miningState && before.asteroid) {
+    if (miningStates.has(before.state) && !miningStates.has(after.state) && before.asteroid) {
       return { previousSlot: before.slot, after, quantity: String(quantity), asteroid: before.asteroid };
     }
     if (!(travelStates.has(before.state) || travelStates.has(after.state))) return null;
+    if (quantity === 0n && before.state === after.state) return null;
     return { previousSlot: before.slot, after, quantity: String(quantity), previousState: before.state };
   }
   // Upgrade contributions assign crew. Installation releases it even when the refund is zero.
@@ -71,6 +71,13 @@ export function activityInterval(before, after) {
   };
 }
 
+function tankTransferAmount(event) {
+  const transfer = event.parameters?.fuelTank;
+  if (transfer?.__option === 'None') return 0n;
+  if (transfer?.__option === 'Some' && /^-?\d+$/.test(transfer.value)) return BigInt(transfer.value);
+  return null;
+}
+
 export function activityConsumptionEvidence(decoded, interval, owner, { signature, slot }) {
   if (decoded.execution !== 'Success' || !Number.isFinite(Date.parse(decoded.time))) return null;
   const { after } = interval;
@@ -84,17 +91,22 @@ export function activityConsumptionEvidence(decoded, interval, owner, { signatur
   if (after.source === 'cargo') {
     const fleetActions = instructions.filter(event => Object.values(event.accounts).includes(after.key));
     if (fleetActions.some(event => event.fleetAddress !== after.key || event.accounts.game !== game)) return null;
-    const cargoOnly = event => event.action === 'TransferCargoToFleet' && event.parameters?.fuelTank?.__option === 'None';
-    const fuel = { ...evidence, fleet: after.key, cargoId: '2', quantity: interval.quantity };
+    const transfers = fleetActions.filter(event => event.action === 'TransferCargoToFleet').map(tankTransferAmount);
+    if (transfers.some(amount => amount === null)) return null;
+    // A positive transfer adds Fuel to the tank and can mask some or all of a debit.
+    const consumed = transfers.reduce((quantity, amount) => quantity + amount, BigInt(interval.quantity));
+    if (consumed <= 0n) return null;
+    const fuel = { ...evidence, fleet: after.key, cargoId: '2', quantity: String(consumed) };
     if (interval.asteroid) {
       const [stop, duplicate] = fleetActions.filter(event => event.action === stopMining);
       if (!stop || duplicate || stop.accounts.asteroid !== interval.asteroid ||
           stop.accounts.profileValidationProfile !== owner ||
           fleetActions.some(event => event !== stop && !docking.has(event.action) &&
-            !movement.has(event.action) && !cargoOnly(event))) return null;
+            !movement.has(event.action) && event.action !== 'TransferCargoToFleet')) return null;
       return { ...fuel, source: 'mining', fleet: after.fleetName || after.key, planet: interval.asteroid };
     }
-    if (fleetActions.some(event => !movement.has(event.action) && !transitions.has(event.action) && !cargoOnly(event))) return null;
+    if (fleetActions.some(event => !movement.has(event.action) && !transitions.has(event.action) &&
+      event.action !== 'TransferCargoToFleet')) return null;
     if (!fleetActions.some(event => movement.has(event.action)) &&
         !(travelStates.has(interval.previousState) && fleetActions.some(event => arrival.has(event.action)))) return null;
     return fuel;
