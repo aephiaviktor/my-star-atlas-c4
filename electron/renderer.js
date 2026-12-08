@@ -2658,7 +2658,7 @@ function createMiningDailyBarCard(material, materialIndex = 0) {
       const height = Math.max(3, Math.round((value / maxValue) * 100));
       const bar = document.createElement('div');
       bar.className = 'resource-chart-bar';
-      bar.title = day.value === null ? `${day.label} · Output quantity unavailable`
+      bar.title = day.value === null ? `${day.label} · ${material.signed ? 'Consumption' : 'Output'} quantity unavailable`
         : `${day.label}: ${formatWholeNumber(day.value)}${day.incomplete ? ' recorded · partial coverage' : ''}`;
       const fill = document.createElement('span');
       fill.className = 'resource-chart-fill';

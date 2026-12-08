@@ -57,8 +57,14 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
       if (select.value) rows = rows.filter(row => row[key] === select.value);
     }
     const rates = !filters.process;
-    if (filters.process?.value) rows = rows.filter(row => row.source === filters.process.value);
-    setOptions(filters.asset, C4Production.assetOptions(rows), consumption ? 'All assets' : 'All outputs');
+    const process = filters.process?.value;
+    if (process) rows = rows.filter(row => row.source === process);
+    const canShowFleetFuel = consumption && !rates && (!process || process === 'mining' || process === 'cargo');
+    const assets = C4Production.assetOptions(rows);
+    if (canShowFleetFuel && !assets.some(asset => asset.id === C4Production.fuelAsset)) {
+      assets.push({ id: C4Production.fuelAsset, label: 'Fuel' });
+    }
+    setOptions(filters.asset, assets, consumption ? 'All assets' : 'All outputs');
     if (filters.asset.value) rows = rows.filter(row => row.cargoId === filters.asset.value);
 
     const entities = new Map(rows.filter(row => row.entity).map(row => [row.entity, row]));
@@ -75,7 +81,7 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
       { label: 'Fleets', prefix: 'fleet:', entries: fleets },
       { label: 'Claim Stakes', prefix: 'stake:', entries: C4ClaimStakeNames.optionLabels(stakes) },
     ]) {
-      if (!entries.size) continue;
+      if (!entries.size && !(prefix === 'fleet:' && canShowFleetFuel && filters.asset.value === C4Production.fuelAsset)) continue;
       const group = document.createElement('optgroup');
       group.label = label;
       if (!rates) group.append(new Option('All ' + label.toLowerCase(), prefix));
@@ -92,6 +98,9 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
   function renderStatus(rows) {
     const coverage = result?.coverage;
     const source = filters.process.value;
+    const asset = filters.asset.value;
+    const fleetFuel = (!asset || asset === C4Production.fuelAsset) && !filters.entity.value.startsWith('stake:');
+    const miningFuel = fleetFuel && (!source || source === 'mining');
     const notes = ['UTC'];
     const details = [];
     if (error) notes.push(error);
@@ -112,11 +121,13 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
       } else if (!mining.imported) notes.push('Select Refresh data to import fleet history');
     }
     if (consumption && coverage) {
-      if (!source || source === 'mining') notes.push('Mining uses allocated supply loads minus attributable returns');
+      if ((!source || source === 'mining') && (!asset || asset === '0' || asset === '1') &&
+          !filters.entity.value.startsWith('stake:')) notes.push('Mining Food and Ammo use supply loads minus attributable returns');
+      if (miningFuel) notes.push('Partial Mining Fuel history · verified asteroid exit charges');
       if (!source || source === 'scanning') notes.push('Scanning coverage includes network fees only');
-      if (!source || activityProcesses.has(source)) {
+      if (!source || activityProcesses.has(source) || miningFuel) {
         const activity = coverage.activities;
-        notes.push(`Partial ${source ? processNames.get(source) : 'Cargo and Upgrading'} history`);
+        if (source !== 'mining') notes.push(`Partial ${source ? processNames.get(source) : 'Cargo and Upgrading'} history`);
         if (activity?.warning) {
           notes.push('Consumption verification paused');
           details.push(activity.warning);
@@ -127,7 +138,9 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
           if (!activity?.fleetHistory) notes.push('Select Refresh data to import fleet history');
         }
         if (source === 'upgrading') notes.push('Verified materials installed at starbases');
-        details.push('Cargo uses observed Fuel tank decreases on trips with a matched freight delivery. Upgrading uses observed contributions and installation refunds. Earlier account balances can leave gaps.');
+        if (miningFuel) details.push('Mining Fuel uses finalized tank decreases verified against an asteroid exit, dated to the stop transaction. Days with missing observations may be incomplete.');
+        if (!source || source === 'cargo') details.push('Cargo uses observed Fuel tank decreases on trips with a matched freight delivery.');
+        if (!source || source === 'upgrading') details.push('Upgrading uses observed contributions and installation refunds.');
       }
       if (!source) notes.push('Starbase and Crafting Hab consumption unavailable');
       else if (['starbase', 'hab', 'extraction'].includes(source)) notes.push(`${processNames.get(source)} consumption data unavailable`);
@@ -227,7 +240,8 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
     }
     const incomplete = process ? partialProcesses.has(process) : partialProcesses.size > 0;
     const chartRows = rows.map(row => ({
-      ...row, partial: stakeProcesses.has(row.source) || activityProcesses.has(row.source),
+      ...row, partial: stakeProcesses.has(row.source) || activityProcesses.has(row.source) ||
+        (consumption && row.source === 'mining' && row.cargoId === C4Production.fuelAsset),
     }));
     const materialRows = chartRows.filter(row => row.cargoId !== C4Production.feeAsset);
     const fees = chartRows.filter(row => row.cargoId === C4Production.feeAsset);

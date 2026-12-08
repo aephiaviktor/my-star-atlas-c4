@@ -8,7 +8,7 @@ import { ZINK_PTR_GAME_ADDRESS, ZINK_PTR_PROGRAM_ADDRESSES } from '@aephia/atlas
 import { PtrStore } from '../electron/c4-ptr-store.js';
 import { createPtrSync, PTR_START_SLOT } from '../electron/c4-ptr-sync.mjs';
 import { createRecentFleetRoles, fleetRoleCheckDue, mostRecentFleetRole } from '../electron/c4-recent-fleet-roles.mjs';
-import { activityConsumptionEvidence, installedUpgradeResources } from '../electron/c4-activity-consumption.mjs';
+import { activityConsumptionEvidence, activityInterval, installedUpgradeResources } from '../electron/c4-activity-consumption.mjs';
 import { projectCargoFuel } from '../electron/c4-fleet-activity.js';
 
 const base58 = getBase58Decoder();
@@ -29,6 +29,39 @@ test('Fuel tank decreases require a successful travel transaction without a comp
   const transfer = { ...move, action: 'TransferCargoToFleet' };
   assert.equal(activityConsumptionEvidence({ ...decoded, events: [transfer, move] }, interval, profile, row), null);
   assert.equal(activityConsumptionEvidence({ ...decoded, execution: 'Failed' }, interval, profile, row), null);
+});
+
+test('A finalized mining stop records only the observed Fuel debit, once, on the stop date', t => {
+  const store = new PtrStore(':memory:');
+  t.after(() => store.close());
+  const asteroid = key(7);
+  const before = { source: 'cargo', key: fleet, slot: PTR_START_SLOT, fuel: '500', state: 'MineAsteroid', asteroid };
+  const after = { source: 'cargo', key: fleet, slot: before.slot + 2, fuel: '480', state: 'Idle', fleetName: 'MF-01' };
+  const interval = activityInterval(before, after);
+  assert.equal(interval.quantity, '20');
+  assert.equal(activityInterval(before, { ...after, fuel: before.fuel }), null);
+  assert.equal(activityInterval(before, { ...after, state: before.state }), null);
+
+  const row = { signature: 'mining-stop', slot: before.slot + 1 };
+  const time = '2026-12-08T00:01:00Z';
+  const accounts = { fleet, game: ZINK_PTR_GAME_ADDRESS, asteroid, profileValidationProfile: profile };
+  const stop = { program: sageProgram, accounts, action: 'StopMiningAsteroid', fleetAddress: fleet };
+  const rentRefund = { ...stop, kind: 'balance-effect' };
+  const decoded = { execution: 'Success', time, events: [stop, rentRefund] };
+  const record = activityConsumptionEvidence(decoded, interval, profile, row);
+  assert.deepEqual(record, { ...row, time, source: 'mining', fleet: 'MF-01', planet: asteroid, cargoId: '2', quantity: '20' });
+
+  const cargoTransfer = { ...stop, action: 'TransferCargoToFleet', parameters: { fuelTank: { __option: 'None' } } };
+  assert.deepEqual(activityConsumptionEvidence({ ...decoded, events: [stop, cargoTransfer] }, interval, profile, row), record);
+  const fuelTransfer = { ...cargoTransfer, parameters: { fuelTank: { __option: 'Some', value: '40' } } };
+  for (const events of [[stop, fuelTransfer], [stop, stop], [stop, { ...stop, action: 'WarpToCoordinate' }]]) {
+    assert.equal(activityConsumptionEvidence({ ...decoded, events }, interval, profile, row), null);
+  }
+  assert.equal(activityConsumptionEvidence(decoded, { ...interval, asteroid: key(8) }, profile, row), null);
+  store.saveConsumptionObservation(profile, after, interval);
+  store.finishConsumptionInterval(profile, after, record);
+  store.finishConsumptionInterval(profile, after, record);
+  assert.deepEqual(store.consumptionEvidence(profile), [record]);
 });
 
 test('Cargo consumption includes arrival bundled with a freight unload that leaves the Fuel tank alone', () => {

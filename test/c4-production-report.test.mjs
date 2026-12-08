@@ -170,7 +170,7 @@ test('Food and Fuel each offer one output filter across crafting and processing'
   assert.deepEqual([...items[0].sources], [['hab', 90n], ['processing', 10n]]);
 });
 
-test('Consumption combines net Claim Stake usage, mining returns and scanning fees by source', () => {
+test('Consumption combines net Claim Stake usage, mining Food returns and scanning fees by source', () => {
   const time = '2026-12-07T04:30:00Z';
   const scanEvents = [
     { time, kind: 'fee', fleetAddress: 'scanner-a', lifetimeId: 'one', label: 'Scanner A', quantity: '300' },
@@ -178,7 +178,7 @@ test('Consumption combines net Claim Stake usage, mining returns and scanning fe
     { time, kind: 'fee', fleetAddress: 'scanner-b', lifetimeId: 'one', label: 'Scanner B', quantity: '200' },
   ];
   const scanReport = scanning.scanningReport({ scans: scanEvents }, '', Date.parse(time), 'launch');
-  const load = { time, resource: '2', resourceName: 'Fuel', quantity: '90', system: 'css', planet: 'asteroid', fleetName: 'Miner A' };
+  const load = { time, resource: '1', resourceName: 'Food', quantity: '90', system: 'css', planet: 'asteroid', fleetName: 'Miner A' };
   const report = consumptionReport({
     scanning: scanReport,
     mining: { entries: [load, { ...load, quantity: '-10' }] },
@@ -192,7 +192,7 @@ test('Consumption combines net Claim Stake usage, mining returns and scanning fe
     },
   });
   assert.deepEqual(report.rows.map(row => [row.cargoId, row.source, row.quantity, row.system, row.entity]), [
-    ['2', 'mining', '80', 'css', 'fleet:Miner A'],
+    ['1', 'mining', '80', 'css', 'fleet:Miner A'],
     ['2', 'stake-operations', '3', 'css', 'stake:stake'],
     ['306', 'processing', '92', 'css', 'stake:stake'],
     [feeAsset, 'scanning', '500', null, 'fleet:Scanner A'],
@@ -202,7 +202,7 @@ test('Consumption combines net Claim Stake usage, mining returns and scanning fe
   assert.equal(report.labels.planet.imos, 'Imos');
   const { items, total } = summarizeProduction(report.rows.filter(row => row.cargoId !== feeAsset));
   assert.equal(total, 175n);
-  assert.deepEqual([...items.find(item => item.name === 'Fuel').sources], [['mining', 80n], ['stake-operations', 3n]]);
+  assert.deepEqual([...items.find(item => item.name === 'Food').sources], [['mining', 80n]]);
 });
 
 test('Claim Stake hourly production and consumption preserve both sides of the same resource', () => {
@@ -240,23 +240,28 @@ test('Claim Stake hourly production and consumption preserve both sides of the s
   assert.equal(output.checkedAt, snapshot.checkedAt);
 });
 
-test('Cargo and Upgrading consumption keep separate daily, asset and location breakdowns', () => {
+test('Mining Fuel uses exit charges in place of supply transfers, alongside Cargo and Upgrading', () => {
   const time = '2026-12-07T04:30:00Z';
   const report = consumptionReport({
-    mining: { entries: [{ time, resource: '2', resourceName: 'Fuel', quantity: '12' }] },
+    mining: { entries: [
+      { time, resource: '2', resourceName: 'Fuel', quantity: '100' },
+      { time, resource: '2', resourceName: 'Fuel', quantity: '-50' },
+    ] },
     activityConsumption: {
       resources: { 2: 'Fuel', 300: 'Framework' },
       geography: { systems: [{ id: 'css', label: 'Central System', region: '1' }] },
       rows: [
+        { time: '2026-12-08T00:01:00Z', cargoId: '2', source: 'mining', quantity: '12', fleet: 'MF-01', system: 'css', planet: 'asteroid' },
         { time, cargoId: '2', source: 'cargo', quantity: '52', fleet: 'CF-01', system: 'css' },
         { time, cargoId: '300', source: 'upgrading', quantity: '72', system: 'css' },
       ],
     },
   });
   assert.deepEqual(assetOptions(report.rows), [{ id: '2', label: 'Fuel' }, { id: '300', label: 'Framework' }]);
-  assert.deepEqual(report.rows.slice(1).map(row => [row.date, row.source, row.region, row.system, row.entity]), [
-    ['2026-12-07', 'cargo', '1', 'css', 'fleet:CF-01'],
-    ['2026-12-07', 'upgrading', '1', 'css', null],
+  assert.deepEqual(report.rows.map(row => [row.date, row.source, row.region, row.system, row.planet, row.entity]), [
+    ['2026-12-08', 'mining', '1', 'css', 'asteroid', 'fleet:MF-01'],
+    ['2026-12-07', 'cargo', '1', 'css', null, 'fleet:CF-01'],
+    ['2026-12-07', 'upgrading', '1', 'css', null, null],
   ]);
   const { items, total } = summarizeProduction(report.rows);
   assert.equal(total, 136n);

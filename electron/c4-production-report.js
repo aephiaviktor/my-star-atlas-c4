@@ -8,6 +8,7 @@
     { id: 'processing', label: 'Claim Stake Processing' },
   ];
   const feeAsset = 'network-fees';
+  const fuelAsset = '2';
   const consumptionSources = [
     ...sources,
     { id: 'stake-operations', label: 'Claim Stake Operations' },
@@ -89,7 +90,12 @@
   }
 
   function consumptionReport({ mining, scanning, stakeConsumption, activityConsumption }) {
-    const report = productionReport({ mining, stakeProduction: stakeConsumption, activityConsumption, signed: true });
+    const miningSupplies = mining && {
+      ...mining, entries: mining.entries?.filter(row => String(row.resource) !== fuelAsset),
+    };
+    const report = productionReport({
+      mining: miningSupplies, stakeProduction: stakeConsumption, activityConsumption, signed: true,
+    });
     for (const row of scanning?.dailyFees ?? []) {
       report.rows.push({
         date: row.isoDate, cargoId: feeAsset, name: 'Network Fees (nZINK)',
@@ -189,7 +195,7 @@
   // Atlas Kit reports Claim Stake rates in units per second with 10 fractional bits.
   const claimStakeUnitsPerHour = raw => Number(raw) * 3600 / 1024;
   const model = {
-    productionReport, consumptionReport, summarizeProduction, assetOptions, sources, consumptionSources, feeAsset,
+    productionReport, consumptionReport, summarizeProduction, assetOptions, sources, consumptionSources, feeAsset, fuelAsset,
     claimStakeRateReport, summarizeClaimStakeRates, claimStakeUnitsPerHour,
   };
   if (typeof module === 'object') module.exports = model;

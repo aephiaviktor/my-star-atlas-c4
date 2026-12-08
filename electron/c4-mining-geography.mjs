@@ -250,15 +250,16 @@ export function createMiningReferenceData() {
     },
     async load(entries) {
       if (!entries.length) return { resources: {}, geography: { regions: [], systems: [], planets: [] } };
-      const bodyIds = [...new Set(entries.map(entry => entry.planet))];
-      const [resources, geography, resolvedBodies] = await Promise.all([
-        loadResources(),
-        loadSystemGeography(entries),
-        Promise.all(bodyIds.map(readBody)),
-      ]);
-      const names = new Map(bodyIds.map((id, i) => [id, resolvedBodies[i]?.name ?? id]));
-      const byLocation = new Map(entries.map(({ planet, system }) =>
-        [JSON.stringify([system, planet]), { id: planet, system, label: names.get(planet) }]));
+      const bodyIds = [...new Set(entries.map(entry => entry.planet).filter(Boolean))];
+      const resourcesRequest = loadResources();
+      const resolvedBodies = await Promise.all(bodyIds.map(readBody));
+      const bodiesById = new Map(bodyIds.map((id, i) => [id, resolvedBodies[i]]));
+      const locations = entries.map(({ planet, system }) => ({
+        planet, system: system ?? bodiesById.get(planet)?.system.address,
+      }));
+      const [resources, geography] = await Promise.all([resourcesRequest, loadSystemGeography(locations)]);
+      const byLocation = new Map(locations.filter(({ planet }) => planet).map(({ planet, system }) =>
+        [JSON.stringify([system, planet]), { id: planet, system, label: bodiesById.get(planet)?.name ?? planet }]));
       return {
         resources,
         geography: { ...geography, planets: [...byLocation.values()] },

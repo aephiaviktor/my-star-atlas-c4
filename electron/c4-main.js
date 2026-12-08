@@ -375,11 +375,10 @@ if (!app.requestSingleInstanceLock()) {
     async function readActivityResources(profile, sync) {
       const [ptr, references] = await Promise.all([getPtrSync(), getReferenceData(), sync]);
       const output = await ptr.readActivityConsumption(profile);
-      if (!output.rows.length) return output;
-      const [resources, geography] = await Promise.all([
-        references.loadResources(), references.loadSystemGeography(output.rows),
-      ]);
-      return { ...output, resources: { 2: 'Fuel', ...resources }, geography };
+      const { resources, geography } = await references.load(output.rows);
+      const systemsByBody = new Map(geography.planets.map(body => [body.id, body.system]));
+      const rows = output.rows.map(row => ({ ...row, system: row.system ?? systemsByBody.get(row.planet) }));
+      return { ...output, rows, resources: { 2: 'Fuel', ...resources }, geography };
     }
     async function readStakeResources(profile, force, kind, source) {
       const [ptr, references] = await Promise.all([getPtrSync(), getReferenceData()]);
