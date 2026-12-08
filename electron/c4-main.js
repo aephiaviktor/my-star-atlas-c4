@@ -314,7 +314,20 @@ if (!app.requestSingleInstanceLock()) {
     }
     handle('sdu:daily', async (options = {}) => readScanning(profileFor(await settings.get(), options.faction), options, true));
     handle('consumption:scanning', async (options = {}) => readScanning(profileFor(await settings.get(), options.faction), options, false));
-    const { productionReport, consumptionReport } = require('./c4-production-report');
+    const { productionReport, consumptionReport, claimStakeRateReport } = require('./c4-production-report');
+    async function readClaimStakeRates({ faction, profile }, consumption) {
+      const snapshot = await accountCache.get(accountCacheKey('claim-stake-rates', faction, profile), async () => {
+        // Read the current Game catalogs together with the stakes and planets.
+        const { createMiningReferenceData } = await import('./c4-mining-geography.mjs');
+        const references = createMiningReferenceData();
+        try {
+          return await references.loadClaimStakes(profile, { includeGrossRates: true });
+        } finally {
+          references.dispose();
+        }
+      }, true);
+      return snapshot.ok ? claimStakeRateReport(snapshot, consumption) : snapshot;
+    }
     const aggregateMiningCache = new Map();
     async function readAggregateMining(owner, options, kind) {
       await getPtrSync();
@@ -334,6 +347,7 @@ if (!app.requestSingleInstanceLock()) {
     handle('consumption:total', async (options = {}) => {
       const owner = profileFor(await settings.get(), options.faction);
       if (!owner.profile) return { error: 'Configure a C4 player profile in Settings.' };
+      if (options.claimStakeRates === true) return readClaimStakeRates(owner, true);
       const miningRequest = readAggregateMining(owner, options, 'consumption').catch(error => ({ error: error.message }));
       const [mining, scanning, stakeConsumption, activityConsumption] = await Promise.all([
         miningRequest,
@@ -374,6 +388,7 @@ if (!app.requestSingleInstanceLock()) {
     handle('production:daily', async (options = {}) => {
       const owner = profileFor(await settings.get(), options.faction);
       if (!owner.profile) return { error: 'Configure a C4 player profile in Settings.' };
+      if (options.claimStakeRates === true) return readClaimStakeRates(owner, false);
       const [scanning, mining, crafting, stakeProduction] = (await Promise.allSettled([
         readScanning(owner, { ...options, fleetFilter: '', period: 'launch' }, true, true),
         readAggregateMining(owner, options, 'production'),

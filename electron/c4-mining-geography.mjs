@@ -1,7 +1,7 @@
 import { createSageContext, readMeta, ZINK_PTR_GAME_ADDRESS, ZINK_PTR_PROGRAM_ADDRESSES } from '@aephia/atlas-kit/client';
 import { preloadDefinitions } from '@aephia/atlas-kit';
 import { listCargoDefinitions } from '@aephia/atlas-kit/cargo';
-import { getClaimStakesByProfile, listClaimStakeBuildingDefinitions, listClaimStakeDefinitions } from '@aephia/atlas-kit/claim-stakes';
+import { deriveClaimStakeProductionBreakdown, getClaimStakesByProfile, listClaimStakeBuildingDefinitions, listClaimStakeDefinitions } from '@aephia/atlas-kit/claim-stakes';
 import { getRecipe } from '@aephia/atlas-kit/crafting';
 import { getTerritoryRegions } from '@aephia/atlas-kit/factions';
 import { getCareerXpBudgetForProfile, getCharacterForProfile } from '@aephia/atlas-kit/identity';
@@ -159,14 +159,15 @@ export function createMiningReferenceData() {
       const bodies = await Promise.all(ids.map(readBody));
       return Object.fromEntries(ids.map((id, index) => [id, bodies[index]?.name ?? null]));
     },
-    async loadClaimStakes(profile) {
+    async loadClaimStakes(profile, { includeGrossRates = false } = {}) {
       const stakes = await getClaimStakesByProfile(context, address(profile), OPTIONS);
       const checkedAt = new Date().toISOString();
       if (!stakes.length) return { ok: true, checkedAt, stakes: [] };
-      const [stakeDefinitions, buildingDefinitions, labels] = await Promise.all([
+      const [stakeDefinitions, buildingDefinitions, labels, resources] = await Promise.all([
         listClaimStakeDefinitions(context),
         listClaimStakeBuildingDefinitions(context).catch(() => null),
         loadRegionLabels(),
+        includeGrossRates ? loadResources() : {},
       ]);
       const definitions = new Map(stakeDefinitions.map(row => [row.id, row]));
       const buildingById = new Map(buildingDefinitions?.map(row => [row.id, row]) ?? []);
@@ -187,6 +188,30 @@ export function createMiningReferenceData() {
             .map(({ definition, quantity }) => ({ name: definition.name, quantity }))
             .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
           : null;
+        let grossRates;
+        if (includeGrossRates && status === 'Active') {
+          try {
+            if (!definition || !buildingDefinitions || body?.kind !== 'planet') {
+              throw Error('The deed, building catalog, or planet is unavailable.');
+            }
+            const breakdown = deriveClaimStakeProductionBreakdown({
+              stake, stakeDefinition: definition, buildingDefinitions, planet: body, fuel: { id: FUEL_ID },
+            });
+            grossRates = {
+              matchesStoredRates: breakdown.matchesStoredRates,
+              resources: breakdown.resources.map(row => ({
+                cargoId: String(row.cargoId),
+                name: resources[row.cargoId] ?? stake.resources.netProduction.find(rate => rate.id === row.cargoId)?.name,
+                production: row.production.ratePerSecondRaw.toString(),
+                extraction: row.extraction.ratePerSecondRaw.toString(),
+                consumption: row.consumption.ratePerSecondRaw.toString(),
+                fuelDraw: row.fuelDraw.ratePerSecondRaw.toString(),
+              })),
+            };
+          } catch (error) {
+            grossRates = { error: error.message };
+          }
+        }
         return {
           key: stake.address,
           name: definition?.name ?? 'Claim Stake',
@@ -201,6 +226,7 @@ export function createMiningReferenceData() {
           cargoUsed: stake.resources.capacity.usedRaw.toString(),
           cargoCapacity: stake.resources.capacity.totalRaw.toString(),
           status,
+          ...(grossRates && { grossRates }),
           rates: status === 'Active' ? stake.resources.netProduction.map(rate => ({
             resource: String(rate.id), name: rate.name, unitsPerHour: rate.ratePerSecond * 3600,
           })) : [],

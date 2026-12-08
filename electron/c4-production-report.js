@@ -137,7 +137,61 @@
     };
   }
 
-  const model = { productionReport, consumptionReport, summarizeProduction, assetOptions, sources, consumptionSources, feeAsset };
+  function claimStakeRateReport(snapshot, consumption) {
+    const labels = { region: {}, system: {}, planet: {} };
+    const rows = [];
+    const failures = [];
+    let activeStakes = 0;
+    let mismatches = 0;
+    for (const stake of snapshot.stakes) {
+      if (stake.status !== 'Active') continue;
+      activeStakes += 1;
+      const { grossRates, region, systemId: system, planetId: planet } = stake;
+      if (!grossRates?.resources) {
+        failures.push(grossRates?.error ?? 'Missing rate breakdown.');
+        continue;
+      }
+      if (!grossRates.matchesStoredRates) mismatches += 1;
+      if (region && stake.regionLabel) labels.region[region] = stake.regionLabel;
+      if (system && stake.system) labels.system[system] = stake.system;
+      if (planet && stake.planet) labels.planet[planet] = stake.planet;
+      for (const resource of grossRates.resources) {
+        const buildingRate = consumption ? resource.consumption : resource.production;
+        const planetRate = consumption ? resource.fuelDraw : resource.extraction;
+        if (buildingRate === '0' && planetRate === '0') continue;
+        rows.push({
+          cargoId: resource.cargoId, name: resource.name, buildingRate, planetRate,
+          region, system, planet, entity: 'stake:' + stake.key, entityName: stake.name,
+        });
+      }
+    }
+    return { rows, labels, activeStakes, failures, mismatches, checkedAt: snapshot.checkedAt, warning: snapshot.cacheWarning };
+  }
+
+  function summarizeClaimStakeRates(rows) {
+    const items = new Map();
+    for (const row of rows) {
+      if (!items.has(row.cargoId)) items.set(row.cargoId, {
+        name: row.name ?? `Cargo #${row.cargoId}`, buildingRate: 0n, planetRate: 0n, total: 0n,
+      });
+      const item = items.get(row.cargoId);
+      const buildingRate = BigInt(row.buildingRate);
+      const planetRate = BigInt(row.planetRate);
+      if (isAssetName(row.name)) item.name = row.name;
+      item.buildingRate += buildingRate;
+      item.planetRate += planetRate;
+      item.total += buildingRate + planetRate;
+    }
+    return [...items.values()].sort((a, b) => a.total > b.total ? -1
+      : a.total < b.total ? 1 : a.name.localeCompare(b.name));
+  }
+
+  // Atlas Kit reports Claim Stake rates in units per second with 10 fractional bits.
+  const claimStakeUnitsPerHour = raw => Number(raw) * 3600 / 1024;
+  const model = {
+    productionReport, consumptionReport, summarizeProduction, assetOptions, sources, consumptionSources, feeAsset,
+    claimStakeRateReport, summarizeClaimStakeRates, claimStakeUnitsPerHour,
+  };
   if (typeof module === 'object') module.exports = model;
   else root.C4Production = model;
 })(globalThis);

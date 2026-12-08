@@ -7,6 +7,7 @@ import { createStarbaseInventory, inventoryReport } from '../electron/c4-starbas
 import { DatabaseSync } from 'node:sqlite';
 
 const { productionReport, consumptionReport, summarizeProduction, assetOptions, sources, feeAsset } = production;
+const { claimStakeRateReport, summarizeClaimStakeRates, claimStakeUnitsPerHour } = production;
 
 const starbase = (id, food) => ({
   id, label: id.toUpperCase(), items: food === 0 ? [] : [{ id: 1, label: 'Food', quantity: String(food) }],
@@ -182,6 +183,41 @@ test('Consumption combines net Claim Stake usage, mining returns and scanning fe
   const { items, total } = summarizeProduction(report.rows.filter(row => row.cargoId !== feeAsset));
   assert.equal(total, 175n);
   assert.deepEqual([...items.find(item => item.name === 'Fuel').sources], [['mining', 80n], ['stake-operations', 3n]]);
+});
+
+test('Claim Stake hourly production and consumption preserve both sides of the same resource', () => {
+  const fuel = { cargoId: '2', name: 'Fuel', production: '4096', extraction: '0', consumption: '512', fuelDraw: '256' };
+  const hydrogen = { cargoId: '38', name: 'Hydrogen', production: '0', extraction: '2048', consumption: '1024', fuelDraw: '0' };
+  const stake = {
+    key: 'first', name: 'Stake', status: 'Active', region: '1', regionLabel: '1 - Eternity',
+    systemId: 'css', system: 'Eternity', planetId: 'sila', planet: 'Sila',
+    grossRates: { matchesStoredRates: true, resources: [fuel, hydrogen] },
+  };
+  const snapshot = {
+    checkedAt: '2026-12-08T07:00:00Z',
+    stakes: [
+      stake,
+      { ...stake, key: 'second', grossRates: {
+        matchesStoredRates: false, resources: [{ ...fuel, production: '0', consumption: '0' }],
+      } },
+      { ...stake, key: 'missing', grossRates: { error: 'Planet unavailable' } },
+      { ...stake, key: 'building', status: 'Under construction' },
+    ],
+  };
+  const output = claimStakeRateReport(snapshot, false);
+  const input = claimStakeRateReport(snapshot, true);
+  const hourlyRows = report => summarizeClaimStakeRates(report.rows).map(row =>
+    [row.name, ...[row.buildingRate, row.planetRate, row.total].map(claimStakeUnitsPerHour)]);
+  assert.deepEqual(hourlyRows(output), [['Fuel', 14400, 0, 14400], ['Hydrogen', 0, 7200, 7200]]);
+  assert.deepEqual(hourlyRows(input), [['Fuel', 1800, 1800, 3600], ['Hydrogen', 3600, 0, 3600]]);
+  assert.deepEqual(input.rows.map(row => [row.cargoId, row.entity]), [
+    ['2', 'stake:first'], ['38', 'stake:first'], ['2', 'stake:second'],
+  ]);
+  assert.deepEqual(output.labels, { region: { 1: '1 - Eternity' }, system: { css: 'Eternity' }, planet: { sila: 'Sila' } });
+  assert.equal(output.activeStakes, 3);
+  assert.equal(output.mismatches, 1);
+  assert.deepEqual(output.failures, ['Planet unavailable']);
+  assert.equal(output.checkedAt, snapshot.checkedAt);
 });
 
 test('Cargo and Upgrading consumption keep separate daily, asset and location breakdowns', () => {

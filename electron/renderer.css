@@ -1133,6 +1133,9 @@ select:focus {
 #c4-consumption-overview[hidden],
 .c4-production-layout > .consumption-subtab-bar,
 .c4-production-layout > .consumption-panel,
+.c4-production-layout .dashboard-grid[hidden],
+.c4-production-layout .earnings-chart-mode-switch[hidden],
+.c4-production-layout [data-production-filter][hidden],
 .c4-crafting-layout .activity-filter-bar > .activity-filter,
 .c4-production-layout .activity-filter-bar > .activity-filter {
   display: none;
@@ -1176,6 +1179,7 @@ select:focus {
 }
 
 :is(#c4-production-controls, #c4-consumption-controls) > [data-production-filter="entity"],
+:is(#c4-production-controls, #c4-consumption-controls) > [data-c4-production-view],
 :is(#c4-production-controls, #c4-consumption-controls) > [data-production-filter="period"] {
   min-width: 180px;
 }
@@ -1198,6 +1202,16 @@ select:focus {
 .c4-production-layout .resource-chart-bars {
   overflow: hidden;
   padding-block: 3px;
+}
+
+.claim-stake-gross-table {
+  grid-column: 1 / -1;
+}
+
+.claim-stake-gross-table td:not(:first-child),
+.claim-stake-gross-table th:not(:first-child) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 #c4-consumption-overview {

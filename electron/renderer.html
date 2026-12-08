@@ -377,6 +377,10 @@
                 </select>
               </label>
               <div id="c4-production-controls" hidden>
+                <select aria-label="Report view" data-c4-production-view>
+                  <option value="history">History</option>
+                  <option value="rates">Gross Claim Stake Rates</option>
+                </select>
                 <select aria-label="Region" data-production-filter="region"></select>
                 <select aria-label="System" data-production-filter="system"></select>
                 <select aria-label="Planet" data-production-filter="planet"></select>
@@ -389,7 +393,7 @@
                   <button type="button" class="earnings-chart-mode-button active" data-c4-production-chart="bar" aria-pressed="true">Bar</button>
                 </div>
               </div>
-              <span id="production-filter-note" class="activity-filter-note">Last 30 days</span>
+              <span id="production-filter-note" class="activity-filter-note" role="status">Last 30 days</span>
             </div>
 
             <div class="dashboard-grid">
