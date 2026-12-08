@@ -1583,6 +1583,17 @@ select:focus {
   scrollbar-gutter: stable;
 }
 
+.crafting-chart-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.crafting-chart-grid-detail {
+  /* grid-template-columns overridden by .crafting-chart-grid for fixed 3-column layout */
+}
+
+/* Report containers also carry a chart-grid class. Stack their sections. */
 .c4-report-sections {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1596,16 +1607,6 @@ select:focus {
 
 .c4-report-section > .crafting-chart-grid {
   margin-top: 12px;
-}
-
-.crafting-chart-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.crafting-chart-grid-detail {
-  /* grid-template-columns overridden by .crafting-chart-grid for fixed 3-column layout */
 }
 
 .crafting-pie-card {
