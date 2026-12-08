@@ -8,8 +8,9 @@ import { ZINK_PTR_GAME_ADDRESS, ZINK_PTR_PROGRAM_ADDRESSES } from '@aephia/atlas
 import { PtrStore } from '../electron/c4-ptr-store.js';
 import { createPtrSync, PTR_START_SLOT } from '../electron/c4-ptr-sync.mjs';
 import { createRecentFleetRoles, fleetRoleCheckDue, mostRecentFleetRole } from '../electron/c4-recent-fleet-roles.mjs';
-import { activityConsumptionEvidence, activityInterval, installedUpgradeResources } from '../electron/c4-activity-consumption.mjs';
-import { projectCargoFuel } from '../electron/c4-fleet-activity.js';
+import { activityConsumptionEvidence, activityInterval, createActivityConsumption, installedUpgradeResources } from '../electron/c4-activity-consumption.mjs';
+import { projectFleetFuel } from '../electron/c4-fleet-activity.js';
+import production from '../electron/c4-production-report.js';
 
 const base58 = getBase58Decoder();
 const key = n => base58.decode(new Uint8Array(32).fill(n));
@@ -54,7 +55,9 @@ test('A finalized mining stop records only the observed Fuel debit, once, on the
   const cargoTransfer = { ...stop, action: 'TransferCargoToFleet', parameters: { fuelTank: { __option: 'None' } } };
   assert.deepEqual(activityConsumptionEvidence({ ...decoded, events: [stop, cargoTransfer] }, interval, profile, row), record);
   const fuelTransfer = { ...cargoTransfer, parameters: { fuelTank: { __option: 'Some', value: '40' } } };
-  for (const events of [[stop, fuelTransfer], [stop, stop], [stop, { ...stop, action: 'WarpToCoordinate' }]]) {
+  const exitAndWarp = { ...decoded, events: [stop, { ...stop, action: 'WarpToCoordinate' }] };
+  assert.deepEqual(activityConsumptionEvidence(exitAndWarp, interval, profile, row), record);
+  for (const events of [[stop, fuelTransfer], [stop, stop]]) {
     assert.equal(activityConsumptionEvidence({ ...decoded, events }, interval, profile, row), null);
   }
   assert.equal(activityConsumptionEvidence(decoded, { ...interval, asteroid: key(8) }, profile, row), null);
@@ -83,7 +86,7 @@ test('Cargo consumption includes arrival bundled with a freight unload that leav
   const evidence = activityConsumptionEvidence(decoded, interval, profile, row);
   assert.equal(evidence?.quantity, '52');
   const load = { signature: 'load', execution: 'Success', time, events: [transfer('origin', freight, [])] };
-  assert.deepEqual(projectCargoFuel([load, decoded], [evidence]), [
+  assert.deepEqual(projectFleetFuel([load, decoded], [evidence]), [
     { ...evidence, fleet: 'CF-01', system: 'destination' },
   ]);
   for (const value of ['50', '-50']) {
@@ -92,6 +95,69 @@ test('Cargo consumption includes arrival bundled with a freight unload that leav
     assert.equal(activityConsumptionEvidence(withTankTransfer, interval, profile, row), null);
   }
   assert.equal(activityConsumptionEvidence({ ...decoded, events: [unload] }, interval, profile, row), null);
+});
+
+test('Mining travel is recorded across a refill without importing transaction history', async t => {
+  const store = new PtrStore(':memory:');
+  t.after(() => store.close());
+  const asteroid = key(7);
+  const accounts = { fleet, game: ZINK_PTR_GAME_ADDRESS, profileValidationProfile: profile };
+  const data = [
+    ['StopMiningAsteroid', '2026-12-07T23:57:00Z', { asteroid }],
+    ['WarpToCoordinate', '2026-12-07T23:59:00Z', {}],
+    ['TransferCargoToFleet', '2026-12-08T00:01:00Z', { systemAndStarbasePlayerSystem: key(8) }],
+    ['StartSubwarp', '2026-12-08T00:02:00Z', {}],
+    ['DetectSignal', '2026-12-08T00:05:00Z', {}],
+    ['WarpToCoordinate', '2026-12-08T00:06:00Z', {}],
+  ];
+  const transactions = data.map(([action, time, location], index) => {
+    const row = { signature: `travel-${index}`, slot: PTR_START_SLOT + index, err: null };
+    const decoded = { execution: 'Success', time, events: [{
+      action, program: sageProgram, accounts: { ...accounts, ...location }, fleetAddress: fleet, instructionIndex: 0,
+    }] };
+    return { row, decoded };
+  });
+  const service = createActivityConsumption(store, {
+    startSlot: PTR_START_SLOT,
+    rpc: {
+      async call(method) {
+        assert.equal(method, 'getSignaturesForAddress');
+        return transactions.map(({ row }) => row).reverse();
+      },
+      async transactions(signatures) {
+        return signatures.map(signature => transactions.find(item => item.row.signature === signature));
+      },
+    },
+    async decodeEvidence(row, reply) {
+      assert.deepEqual(row, reply.row);
+      return reply;
+    },
+    async readHistory() { assert.fail('Travel capture does not need an imported archive'); },
+  });
+  t.after(() => service.dispose());
+  const stop = { source: 'cargo', key: fleet, fleetName: 'MF-01', slot: PTR_START_SLOT, fuel: '100', state: 'Idle' };
+  store.saveConsumptionObservation(profile, stop, {
+    after: stop, previousSlot: PTR_START_SLOT - 1, quantity: '5', asteroid,
+  });
+  for (const [index, quantity, state] of [[1, '12', 'MoveWarp'], [3, '8', 'MoveSubwarp'], [5, '4', 'MoveWarp']]) {
+    const { slot } = transactions[index].row;
+    const after = { source: 'cargo', key: fleet, fleetName: 'MF-01', slot, fuel: '88', state };
+    store.saveConsumptionObservation(profile, after, { after, previousSlot: slot - 1, quantity, previousState: 'Idle' });
+  }
+  const result = await service.read(profile);
+  assert.equal(result.warning, undefined);
+  assert.equal(result.pending, false);
+  assert.deepEqual(result.rows.map(({ signature, time, source, fleet, planet, quantity }) =>
+    [signature, time, source, fleet, planet, quantity]), [
+    ['travel-0', '2026-12-07T23:57:00Z', 'mining', 'MF-01', asteroid, '5'],
+    ['travel-1', '2026-12-07T23:59:00Z', 'mining', 'MF-01', asteroid, '12'],
+    ['travel-3', '2026-12-08T00:02:00Z', 'mining', 'MF-01', asteroid, '8'],
+  ]);
+  const { rows } = production.consumptionReport({ activityConsumption: result });
+  assert.deepEqual(rows.map(({ date, source, quantity }) => [date, source, quantity]), [
+    ['2026-12-07', 'mining', '17'], ['2026-12-08', 'mining', '8'],
+  ]);
+  assert.deepEqual((await service.read(profile)).rows, result.rows);
 });
 
 test('Upgrading stores verified escrow and counts only material installed after refunds', t => {

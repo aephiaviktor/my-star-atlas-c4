@@ -217,8 +217,22 @@ function projectFleetActivity(transactions, { onRoleEvidence } = {}) {
   return { roles, changes, scans, awards: awards.filter(award => !award.skip) };
 }
 
-function projectCargoFuel(transactions, fuelRecords) {
-  const fuelByTransaction = new Map(fuelRecords.map(record => [record.signature + ':' + record.fleet, record]));
+function miningTravelSite(transactions, fleet) {
+  let site;
+  const { roles } = projectFleetActivity(transactions, {
+    onRoleEvidence(_tx, event, evidence) {
+      if (event.fleetAddress === fleet && evidence.role === 'Mining') {
+        site = { planet: event.accounts?.asteroid, system: event.accounts?.starSystem };
+      }
+    },
+  });
+  return roles.get(fleet)?.role === 'Mining' ? site : undefined;
+}
+
+function projectFleetFuel(transactions, fuelRecords) {
+  const keyForFuel = record => record.signature + ':' + record.fleet;
+  const fuelByTransaction = new Map(fuelRecords.map(record => [keyForFuel(record), record]));
+  const miningTravel = new Map([...fuelByTransaction].filter(([, record]) => record.miningSite));
   const trips = new Map();
   const rows = [];
   for (const tx of transactions) {
@@ -244,7 +258,11 @@ function projectCargoFuel(transactions, fuelRecords) {
       let current = trips.get(fleetAddress);
       if (current && hold.value.toUnload?.length) {
         if (cargoDelivery(current.lots, event)) {
-          for (const record of current.fuel) rows.push({ ...record, fleet: event.label || fleetAddress, system });
+          for (const record of current.fuel) {
+            miningTravel.delete(keyForFuel(record));
+            const { miningSite, fleetName, ...debit } = record;
+            rows.push({ ...debit, fleet: event.label || fleetAddress, system });
+          }
         }
         trips.delete(fleetAddress);
         current = null;
@@ -260,7 +278,10 @@ function projectCargoFuel(transactions, fuelRecords) {
       cargoDelivery(current.lots, event);
     }
   }
+  for (const { miningSite, fleetName, ...debit } of miningTravel.values()) {
+    rows.push({ ...debit, ...miningSite, source: 'mining', fleet: fleetName || debit.fleet });
+  }
   return rows;
 }
 
-module.exports = { projectFleetActivity, currentFleetRole, projectCargoFuel, SCAN_ACTIONS };
+module.exports = { projectFleetActivity, currentFleetRole, miningTravelSite, projectFleetFuel, SCAN_ACTIONS };

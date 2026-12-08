@@ -123,7 +123,7 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
     if (consumption && coverage) {
       if ((!source || source === 'mining') && (!asset || asset === '0' || asset === '1') &&
           !filters.entity.value.startsWith('stake:')) notes.push('Mining Food and Ammo use supply loads minus attributable returns');
-      if (miningFuel) notes.push('Partial Mining Fuel history · verified asteroid exit charges');
+      if (miningFuel) notes.push('Partial Mining Fuel history · verified asteroid exits and travel');
       if (!source || source === 'scanning') notes.push('Scanning coverage includes network fees only');
       if (!source || activityProcesses.has(source) || miningFuel) {
         const activity = coverage.activities;
@@ -138,7 +138,7 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
           if (!activity?.fleetHistory) notes.push('Select Refresh data to import fleet history');
         }
         if (source === 'upgrading') notes.push('Verified materials installed at starbases');
-        if (miningFuel) details.push('Mining Fuel uses finalized tank decreases verified against an asteroid exit, dated to the stop transaction. Days with missing observations may be incomplete.');
+        if (miningFuel) details.push('Mining Fuel includes verified tank decreases from asteroid exits and travel linked to recent mining activity. Fuel is recorded on the transaction date. Days with missing observations may be incomplete.');
         if (!source || source === 'cargo') details.push('Cargo uses observed Fuel tank decreases on trips with a matched freight delivery.');
         if (!source || source === 'upgrading') details.push('Upgrading uses observed contributions and installation refunds.');
       }

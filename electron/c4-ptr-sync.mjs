@@ -248,7 +248,9 @@ export function createPtrSync(store, { rpc = createPtrRpc(), loadClaimStakeBuild
   const claimStakeProcessing = createClaimStakeProcessing(store, {
     rpc, url: websocketUrl, decodeEvidence, loadCatalog: loadClaimStakeBuildingCatalog,
   });
-  const activityConsumption = createActivityConsumption(store, { rpc, url: websocketUrl, decodeEvidence, readHistory });
+  const activityConsumption = createActivityConsumption(store, {
+    rpc, url: websocketUrl, decodeEvidence, readHistory, startSlot: PTR_START_SLOT,
+  });
   const syncScanning = createScanningSync(store, {
     rpc, decodeEvidence, discoverFleets, commitment: COMMITMENT, startSlot: PTR_START_SLOT, batchSize: TRANSACTION_BATCH_SIZE,
   });

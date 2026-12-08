@@ -2,11 +2,13 @@ import { getBase58Decoder } from '@solana/kit';
 import { sage } from '@aephia/atlas-kit/bindings';
 import { ZINK_PTR_GAME_ADDRESS as game, ZINK_PTR_PROGRAM_ADDRESSES } from '@aephia/atlas-kit/client';
 import { createFinalizedAccountWatcher } from './c4-finalized-account-watcher.mjs';
-import { projectCargoFuel } from './c4-fleet-activity.js';
+import { miningTravelSite, projectFleetFuel } from './c4-fleet-activity.js';
 
 const program = ZINK_PTR_PROGRAM_ADDRESSES.sage;
 const computeBudget = 'ComputeBudget111111111111111111111111111111';
 const signatureLimit = 32;
+const contextBatchSize = 10;
+const contextCacheLimit = 512;
 const movement = new Set(['WarpLane', 'WarpToCoordinate', 'StartSubwarp', 'StopSubwarp']);
 const travelStates = new Set(['MoveWarp', 'MoveSubwarp']);
 const docking = new Set(['DockedToIdle', 'IdleToDocked']);
@@ -88,7 +90,8 @@ export function activityConsumptionEvidence(decoded, interval, owner, { signatur
       const [stop, duplicate] = fleetActions.filter(event => event.action === stopMining);
       if (!stop || duplicate || stop.accounts.asteroid !== interval.asteroid ||
           stop.accounts.profileValidationProfile !== owner ||
-          fleetActions.some(event => event !== stop && !docking.has(event.action) && !cargoOnly(event))) return null;
+          fleetActions.some(event => event !== stop && !docking.has(event.action) &&
+            !movement.has(event.action) && !cargoOnly(event))) return null;
       return { ...fuel, source: 'mining', fleet: after.fleetName || after.key, planet: interval.asteroid };
     }
     if (fleetActions.some(event => !movement.has(event.action) && !transitions.has(event.action) && !cargoOnly(event))) return null;
@@ -134,9 +137,19 @@ export function installedUpgradeResources(records) {
   return rows;
 }
 
-export function createActivityConsumption(store, { rpc, url, decodeEvidence, readHistory }) {
+function fleetContextTransaction(row, decoded, fleet) {
+  return {
+    signature: row.signature, slot: row.slot, execution: decoded.execution, time: decoded.time,
+    blockIndex: row.block_index,
+    events: decoded.events.filter(event => event.fleetAddress === fleet && event.kind !== 'balance-effect')
+      .sort((a, b) => a.instructionIndex - b.instructionIndex || (a.innerIndex ?? -1) - (b.innerIndex ?? -1)),
+  };
+}
+
+export function createActivityConsumption(store, { rpc, url, decodeEvidence, readHistory, startSlot }) {
   let activeOwner, timer, disposed;
   const pending = new Map();
+  const recentTransactions = new Map();
   const watchers = Object.entries(accountTypes).map(([source, type]) => {
     const discriminator = getBase58Decoder().decode(type.discriminator);
     return createFinalizedAccountWatcher({
@@ -162,6 +175,45 @@ export function createActivityConsumption(store, { rpc, url, decodeEvidence, rea
     });
   });
 
+  async function readTravelContext(owner, fleet, signatures) {
+    const records = new Map(store.findTransactions(owner, signatures.map(row => row.signature))
+      .map(record => [record.signature, record]));
+    for (const { signature } of signatures) {
+      if (!records.has(signature) && recentTransactions.has(signature)) {
+        records.set(signature, recentTransactions.get(signature));
+      }
+    }
+    const missing = signatures.filter(row => !records.has(row.signature));
+    for (let offset = 0; offset < missing.length && !disposed; offset += contextBatchSize) {
+      const batch = missing.slice(offset, offset + contextBatchSize);
+      const replies = await rpc.transactions(batch.map(row => row.signature));
+      for (const [index, row] of batch.entries()) {
+        const { decoded } = await decodeEvidence(row, replies[index]);
+        const record = { ...row, decoded };
+        records.set(row.signature, record);
+        recentTransactions.set(row.signature, record);
+        if (recentTransactions.size > contextCacheLimit) {
+          recentTransactions.delete(recentTransactions.keys().next().value);
+        }
+      }
+    }
+    if (disposed) return [];
+    const history = signatures.map(row => records.get(row.signature))
+      .map(row => fleetContextTransaction(row, row.decoded, fleet)).filter(row => row.events.length);
+    for (const [slot, rows] of Map.groupBy(history, row => row.slot)) {
+      if (rows.length < 2 || rows.every(row => Number.isInteger(row.blockIndex))) continue;
+      const block = await rpc.call('getBlock', [slot, {
+        commitment: 'finalized', transactionDetails: 'signatures', rewards: false,
+      }]);
+      const order = new Map((block?.signatures ?? []).map((signature, index) => [signature, index]));
+      for (const row of rows) {
+        row.blockIndex = order.get(row.signature);
+        if (row.blockIndex == null) throw Error('Unable to verify fleet travel transaction order');
+      }
+    }
+    return history.sort((a, b) => a.slot - b.slot || a.blockIndex - b.blockIndex);
+  }
+
   async function verify(owner, interval) {
     const { after, previousSlot } = interval;
     const signatures = await rpc.call('getSignaturesForAddress', [after.key, {
@@ -177,9 +229,18 @@ export function createActivityConsumption(store, { rpc, url, decodeEvidence, rea
       if (signatures[0]?.slot > after.slot) return null;
       throw Error('Consumption transaction is not indexed yet');
     }
-    const cached = store.consumptionTransaction(owner, row.signature);
+    if (disposed) return null;
+    const cached = store.consumptionTransaction(owner, row.signature) ?? recentTransactions.get(row.signature)?.decoded;
     const decoded = cached ?? (await decodeEvidence(row, (await rpc.transactions([row.signature]))[0])).decoded;
     const record = activityConsumptionEvidence(decoded, interval, owner, row);
+    if (record?.source === 'cargo' && !disposed) {
+      // Reuse the verification window for activity context without importing older Fuel debits.
+      const earlier = successful.filter(entry => entry.slot < row.slot && entry.slot >= startSlot);
+      const history = await readTravelContext(owner, record.fleet, earlier);
+      history.push(fleetContextTransaction(row, decoded, record.fleet));
+      const site = miningTravelSite(history, record.fleet);
+      return site ? { ...record, miningSite: site, fleetName: after.fleetName } : record;
+    }
     if (record?.action !== install) return record;
     const processHistory = await rpc.call('getSignaturesForAddress', [record.process, {
       commitment: 'finalized', before: row.signature, limit: 8, minContextSlot: row.slot,
@@ -217,7 +278,7 @@ export function createActivityConsumption(store, { rpc, url, decodeEvidence, rea
     timer.unref();
   }
 
-  let cachedCargo;
+  let cachedTravel;
   return {
     watch(owner) {
       if (owner === activeOwner) return;
@@ -232,26 +293,27 @@ export function createActivityConsumption(store, { rpc, url, decodeEvidence, rea
       const records = disposed ? [] : store.consumptionEvidence(owner);
       const fuel = records.filter(record => record.source === 'cargo');
       const checkedAt = store.checkedAt(owner);
-      const cargoKey = JSON.stringify([owner, checkedAt, fuel.length]);
-      let cargo = [];
-      let cargoWarning;
-      if (cachedCargo?.key !== cargoKey) {
+      const travelKey = JSON.stringify([owner, checkedAt, fuel.length]);
+      let travel;
+      let travelWarning;
+      if (cachedTravel?.key !== travelKey) {
         try {
-          cargo = checkedAt && fuel.length ? projectCargoFuel((await readHistory(owner)).transactions, fuel) : [];
-          cachedCargo = { key: cargoKey, cargo };
+          travel = projectFleetFuel(checkedAt && fuel.length ? (await readHistory(owner)).transactions : [], fuel);
+          cachedTravel = { key: travelKey, travel };
         } catch (error) {
-          cargoWarning = error.message;
+          travel = projectFleetFuel([], fuel);
+          travelWarning = error.message;
         }
       } else {
-        cargo = cachedCargo.cargo;
+        travel = cachedTravel.travel;
       }
       return {
         rows: [
           ...records.filter(record => record.source === 'mining'),
-          ...cargo,
+          ...travel,
           ...installedUpgradeResources(records.filter(record => record.source === 'upgrading')),
         ],
-        pending: remaining && !warning, warning: warning ?? cargoWarning, fleetHistory: Boolean(checkedAt),
+        pending: remaining && !warning, warning: warning ?? travelWarning, fleetHistory: Boolean(checkedAt),
         status: watchers.map(watcher => watcher.status()),
       };
     },

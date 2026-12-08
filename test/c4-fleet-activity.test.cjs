@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { projectFleetActivity, currentFleetRole, projectCargoFuel } = require('../electron/c4-fleet-activity');
+const { projectFleetActivity, currentFleetRole, projectFleetFuel, miningTravelSite } = require('../electron/c4-fleet-activity');
 const { scanningReport } = require('../electron/c4-scanning-report');
 
 const time = '2026-12-03T17:00:00.000Z';
@@ -110,7 +110,29 @@ test('Cargo consumption includes only verified travel on a matching delivery wit
   const burns = [1, 4, 8, 11].map(index => ({
     signature: rows[index].signature, fleet: 'fleet', time, cargoId: '2', quantity: String(index),
   }));
-  assert.deepEqual(projectCargoFuel(rows, burns), [{ ...burns[0], fleet: 'SF-01', system: 'B' }]);
+  assert.deepEqual(projectFleetFuel(rows, burns), [{ ...burns[0], fleet: 'SF-01', system: 'B' }]);
+});
+
+test('Travel follows recent mining activity, and a matched freight delivery takes precedence', () => {
+  const start = activity('StartMiningAsteroid', { accounts: { asteroid: 'belt', starSystem: 'A' } });
+  const movement = activity('StartSubwarp');
+  const freight = [['2', '4000']];
+  const rows = transactions([start, movement, transfer('A', freight), movement, transfer('B', [], freight)]);
+  const miningSite = miningTravelSite(rows.slice(0, 1), 'fleet');
+  assert.deepEqual(miningSite, { planet: 'belt', system: 'A' });
+  assert.equal(miningTravelSite(rows, 'fleet'), undefined);
+  for (const action of ['CreateFleet', 'DisbandFleet', 'DetectSignal', 'AttackFleet']) {
+    assert.equal(miningTravelSite(transactions([start, activity(action)]), 'fleet'), undefined);
+  }
+  const burns = [1, 3].map(index => ({
+    signature: rows[index].signature, fleet: 'fleet', fleetName: 'SF-01',
+    time, source: 'cargo', cargoId: '2', quantity: String(index), miningSite,
+  }));
+  assert.deepEqual(projectFleetFuel(rows, burns).map(row =>
+    [row.signature, row.source, row.fleet, row.planet, row.system, row.quantity]), [
+    ['tx-3', 'cargo', 'SF-01', undefined, 'B', '3'],
+    ['tx-1', 'mining', 'SF-01', 'belt', 'A', '1'],
+  ]);
 });
 
 test('recreated fleets start unclassified and scanning filters distinguish their lifetimes', () => {
