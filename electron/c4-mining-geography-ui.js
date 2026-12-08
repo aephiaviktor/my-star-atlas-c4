@@ -60,7 +60,7 @@
   }
   if (rates.size) {
    const resources = [...rates.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name))
-    .map((rate, index) => ({ ...rate, color: root.C4ResourceColors?.[rate.name]?.color || root.getAssetChartColor(rate.name, index) }));
+    .map(rate => ({ ...rate, color: root.getMiningAssetColor(rate.name) }));
    if (chartMode === 'bar') {
     details.append(claimStakeBarChart(resources));
    } else {
@@ -84,7 +84,7 @@
  function appendDailyBars(grid, entries, geography, filter, period, prefix, consumption) {
   for (const material of root.C4MiningCharts.dailyMiningMaterials(entries, geography, filter, period)) {
    const card = root.createMiningDailyBarCard({
-    ...material, signed: consumption, color: root.C4ResourceColors?.[material.resource]?.color, periodLabel: period.label,
+    ...material, signed: consumption, color: root.getMiningAssetColor(material.resource), periodLabel: period.label,
    });
    card.classList.add('c4-' + prefix + '-card');
    grid.append(card);
@@ -111,8 +111,8 @@
     : extraction?.pending ? 'Verifying Claim Stake inventory changes…' : 'No measured extraction for this selection.';
    details.append(empty);
   } else if (chartMode === 'pie') {
-   const slices = materials.map(({ resource: label, total }, index) => ({
-    label, total: BigInt(total), color: root.C4ResourceColors?.[label]?.color || root.getAssetChartColor(label, index),
+   const slices = materials.map(({ resource: label, total }) => ({
+    label, total: BigInt(total), color: root.getMiningAssetColor(label),
    }));
    details.append(root.createCraftingPieCard({
     starbase: 'Measured Extraction', unit: 'units', ariaLabel: summary.textContent,
@@ -121,10 +121,10 @@
   } else {
    const charts = document.createElement('div');
    charts.className = 'resource-chart-grid';
-   for (const [index, material] of materials.entries()) {
+   for (const material of materials) {
     charts.append(root.createMiningDailyBarCard({
-     ...material, color: root.C4ResourceColors?.[material.resource]?.color, periodLabel: period.label,
-    }, index));
+     ...material, color: root.getMiningAssetColor(material.resource), periodLabel: period.label,
+    }));
    }
    details.append(charts);
   }
@@ -260,8 +260,8 @@
   const note=node('p',result.warning+' Daily averages use each resource’s recorded activity days (UTC) in the selected period.'+(issues.length?' '+issues.length+' unresolved cargo attribution(s).':''));note.style.gridColumn='1 / -1';grid.append(note);
   const cards=root.C4MiningCharts.groupMining(entries,miningGeo,filter);
   const format=value=>new Intl.NumberFormat(undefined,{maximumFractionDigits:0}).format(value);
-  const colorFor=(segment,index)=>{
-   const base=root.C4ResourceColors?.[segment.resourceName]?.color||root.getAssetChartColor(segment.resourceName,index);
+  const colorFor=segment=>{
+   const base=root.getMiningAssetColor(segment.resourceName);
    if(!state.planet)return base;
    // Fleet contributions retain the resource hue, with stable lightness variations.
    const n=[...segment.id].reduce((n,c)=>n+c.charCodeAt(0),0)%5;
@@ -270,7 +270,7 @@
   if(!cards.length)grid.append(node('p','No recorded mining activity for this selection.'));
   if(state.chart==='pie')for(const card of cards){
    const positive=card.segments.filter(s=>s.dailyAverage>0);
-   const pie={starbase:card.label,total:positive.reduce((n,s)=>n+s.dailyAverage,0),dailyAverage:card.dailyAverage,slices:positive.map((s,i)=>({...s,total:s.dailyAverage,color:colorFor(s,i)}))};
+   const pie={starbase:card.label,total:positive.reduce((n,s)=>n+s.dailyAverage,0),dailyAverage:card.dailyAverage,slices:positive.map(s=>({...s,total:s.dailyAverage,color:colorFor(s)}))};
    const element=positive.length?root.createCraftingPieCard(pie):node('section');
    if(!positive.length){element.className='resource-card';element.append(node('h3',card.label),node('strong',format(card.dailyAverage)));}
    for(const s of card.segments.filter(s=>s.dailyAverage<=0))element.append(node('p',s.label+': '+format(s.dailyAverage)+' daily net (not a positive pie slice)'));

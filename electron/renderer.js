@@ -2109,6 +2109,14 @@ function getAssetChartColor(assetName, fallbackIndex = 0) {
   return assetChartColors[assetName] || getPieColor(fallbackIndex, '');
 }
 
+function getMiningAssetColor(assetName) {
+  const iconColor = window.C4ResourceColors?.[assetName]?.color;
+  if (iconColor) return iconColor;
+  // Keep the fallback stable when filtering or reordering assets.
+  const index = [...String(assetName ?? '')].reduce((hash, character) => (Math.imul(31, hash) + character.codePointAt(0)) >>> 0, 0);
+  return getAssetChartColor(assetName, index);
+}
+
 function getAssetChartFill(assetName, fallbackIndex = 0) {
   const color = getAssetChartColor(assetName, fallbackIndex);
   if (!String(color).startsWith('#')) return color;
@@ -4241,7 +4249,7 @@ function invRenderLineChart(wrap, singleAsset, opts, multiAssets) {
   for (const asset of assets) {
     const isHidden = visibility.has(asset.label);
     if (isHidden) continue;
-    const color = getAssetChartColor(asset.label);
+    const color = getMiningAssetColor(asset.label);
     const points = [];
     for (let i = 0; i < asset.days.length; i += 1) {
       const d = asset.days[i];
@@ -4374,7 +4382,7 @@ function invRenderWideLegend(assets) {
     if (isHidden) chip.classList.add('muted');
     const swatch = document.createElement('span');
     swatch.className = 'inv-legend-swatch';
-    swatch.style.background = getAssetChartColor(asset.label);
+    swatch.style.background = getMiningAssetColor(asset.label);
     chip.appendChild(swatch);
     const label = document.createElement('span');
     label.textContent = asset.label;
@@ -4485,6 +4493,7 @@ function invRenderBars(assets) {
         fill.className = `inv-bar-fill ${row.avg >= 0 ? 'positive' : 'negative'}`;
         const widthPct = (Math.abs(row.avg) / maxAbs) * 50; // 50% = full bar in either direction
         fill.style.width = `${widthPct}%`;
+        fill.style.backgroundColor = getMiningAssetColor(row.label);
         track.appendChild(fill);
       }
       const valueEl = document.createElement('div');

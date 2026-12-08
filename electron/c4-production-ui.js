@@ -13,14 +13,17 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
     element('filter-note').before(controls);
     panel.querySelector('#c4-consumption-overview').hidden = false;
   }
-  const filters = Object.fromEntries([...controls.querySelectorAll('[data-production-filter]')].map(select =>
+  const filtersFrom = container => Object.fromEntries([...container.querySelectorAll('[data-production-filter]')].map(select =>
     [select.dataset.productionFilter, select]));
-  const view = controls.querySelector('[data-c4-production-view]');
+  const filters = filtersFrom(controls);
   const buttons = controls.querySelectorAll('[data-c4-production-chart]');
-  const chartMode = buttons[0].parentElement;
-  const metrics = panel.querySelector('.dashboard-grid');
   const chartGrid = element('chart-grid');
   const filterNote = element('filter-note');
+  const rateSection = document.querySelector('#c4-claim-stake-rates').content.firstElementChild.cloneNode(true);
+  chartGrid.after(rateSection);
+  const rateFilters = filtersFrom(rateSection);
+  const rateNote = rateSection.querySelector('[role="status"]');
+  const rateContent = rateSection.querySelector('.claim-stake-gross-content');
   const availableSources = consumption ? C4Production.consumptionSources : C4Production.sources;
   const sourceNames = new Map(availableSources.map(({ id, label }) => [id, label]));
   const sourceColors = new Map(availableSources.map(({ id }, index) => [id, getPieColor(index, null)]));
@@ -29,6 +32,7 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
   const dayMs = 86_400_000;
   let chart = 'bar';
   let identity, result, error, request, timer;
+  let rateResult, rateError, rateRequest;
 
   function setOptions(select, entries, allLabel) {
     const selected = select.value;
@@ -38,7 +42,7 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
     if (entries.some(({ id }) => id === selected)) select.value = selected;
   }
 
-  function matchingRows() {
+  function matchingRows(result, filters) {
     let rows = result?.rows ?? [];
     for (const [key, allLabel] of [
       ['region', 'All regions'], ['system', 'All systems'], ['planet', 'All planets'],
@@ -54,8 +58,8 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
       setOptions(select, [...entries.values()], allLabel);
       if (select.value) rows = rows.filter(row => row[key] === select.value);
     }
-    const rates = view.value === 'rates';
-    if (!rates && filters.source.value) rows = rows.filter(row => row.source === filters.source.value);
+    const rates = !filters.source;
+    if (filters.source?.value) rows = rows.filter(row => row.source === filters.source.value);
     setOptions(filters.asset, C4Production.assetOptions(rows), consumption ? 'All assets' : 'All outputs');
     if (filters.asset.value) rows = rows.filter(row => row.cargoId === filters.asset.value);
 
@@ -64,7 +68,7 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
     const stakes = [];
     for (const [id, row] of entities) {
       if (id.startsWith('fleet:')) fleets.set(row.entityName, row.entityName);
-      else stakes.push({ key: id.slice(6), name: row.entityName, planet: result.labels.planet[row.planet] });
+      else stakes.push({ key: id.slice(6), name: row.entityName, planet: result.labels?.planet?.[row.planet] });
     }
     const select = filters.entity;
     const selected = select.value;
@@ -158,37 +162,37 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
     filterNote.title = details.join('\n');
   }
 
-  function renderRates(rows) {
-    const items = C4Production.summarizeClaimStakeRates(rows);
-    const notes = [];
-    if (result?.checkedAt) notes.push(`Snapshot ${result.checkedAt.slice(0, 16).replace('T', ' ')} UTC`);
-    if (result?.warning) notes.push(result.warning);
-    if (error) notes.push(error);
-    if (result?.failures.length) notes.push(`${result.failures.length} of ${result.activeStakes} active stakes unavailable`);
-    if (result?.mismatches) notes.push(`${result.mismatches} differ from stored net rates`);
-    if (request && !result) notes.push('Loading Claim Stake rates…');
-    filterNote.textContent = ['Configured hourly rates', ...notes].join(' · ');
-    filterNote.title = [
+  function renderRates() {
+    const items = C4Production.summarizeClaimStakeRates(matchingRows(rateResult, rateFilters));
+    const notes = ['Configured rates'];
+    if (rateResult?.checkedAt) notes.push(`Snapshot ${rateResult.checkedAt.slice(0, 16).replace('T', ' ')} UTC`);
+    if (rateResult?.warning) notes.push(rateResult.warning);
+    if (rateError && rateResult) notes.push(rateError);
+    if (rateResult?.failures.length) notes.push(`${rateResult.failures.length} of ${rateResult.activeStakes} active stakes unavailable`);
+    if (rateResult?.mismatches) notes.push(`${rateResult.mismatches} differ from stored net rates`);
+    rateNote.textContent = notes.join(' · ');
+    rateNote.title = [
       'Actual quantities depend on uptime, building inputs and available storage.',
-      ...new Set(result?.failures ?? []),
+      ...new Set(rateResult?.failures ?? []),
     ].join('\n');
 
-    chartGrid.replaceChildren();
+    rateContent.replaceChildren();
     if (!items.length) {
       const empty = document.createElement('div');
       empty.className = 'chart-empty';
-      empty.textContent = error || (request && !result ? 'Loading Claim Stake rates…' : 'No rates available for this selection.');
-      chartGrid.append(empty);
+      empty.textContent = rateError || (rateRequest && !rateResult ? 'Loading Claim Stake rates…' : 'No rates available for this selection.');
+      rateContent.append(empty);
       return;
     }
 
     const table = document.createElement('table');
     table.className = 'fleet-table claim-stake-gross-table';
-    table.setAttribute('aria-label', `Gross Claim Stake ${report} rates in units per hour`);
+    table.setAttribute('aria-label', `Gross Claim Stake ${report} rates`);
     const header = table.createTHead().insertRow();
     const columns = consumption
       ? ['Asset', 'Building consumption (units/h)', 'Extraction Fuel draw (units/h)', 'Gross consumption (units/h)']
       : ['Asset', 'Building output (units/h)', 'Planetary extraction (units/h)', 'Gross production (units/h)'];
+    columns.push(`Gross ${report} (units/d)`);
     for (const label of columns) {
       const cell = document.createElement('th');
       cell.scope = 'col';
@@ -202,22 +206,17 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
       for (const rate of [buildingRate, planetRate, total]) {
         row.insertCell().textContent = formatDecimal(C4Production.claimStakeUnitsPerHour(rate));
       }
+      row.insertCell().textContent = formatDecimal(C4Production.claimStakeUnitsPerHour(total) * 24);
     }
-    chartGrid.append(table);
+    header.lastElementChild.title = 'Current gross hourly rate × 24';
+    rateContent.append(table);
   }
 
-  function render() {
-    const rates = view.value === 'rates';
-    metrics.hidden = chartMode.hidden = filters.source.hidden = filters.period.hidden = rates;
-    filters.entity.setAttribute('aria-label', rates ? 'Claim stakes' : 'Fleets & claim stakes');
-    if (rates) {
-      renderRates(matchingRows());
-      return;
-    }
+  function renderHistory() {
     const { start, end, label } = C4MiningCharts.miningPeriod(new Date().toISOString(), filters.period.value);
     const first = new Date(start).toISOString().slice(0, 10);
     const last = new Date(end).toISOString().slice(0, 10);
-    const rows = matchingRows().filter(row => row.date >= first && row.date <= last);
+    const rows = matchingRows(result, filters).filter(row => row.date >= first && row.date <= last);
     const feeRows = rows.filter(row => row.cargoId === C4Production.feeAsset);
     const { items, total, activeDays } = C4Production.summarizeProduction(rows.filter(row => row.cargoId !== C4Production.feeAsset));
     const { items: feeItems } = C4Production.summarizeProduction(feeRows);
@@ -278,36 +277,66 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
     chartGrid.append(...cards);
   }
 
+  const readReport = consumption ? options => api.getDailyConsumptionTotal(options) : options => api.getDailyProduction(options);
+
+  async function refreshRates(faction, key) {
+    if (rateRequest?.key === key) return;
+    const token = { key };
+    rateRequest = token;
+    rateError = null;
+    renderRates();
+    const isCurrent = () => rateRequest === token && key === JSON.stringify(getRefreshContext());
+    try {
+      const response = await readReport({ faction, claimStakeRates: true });
+      if (!isCurrent()) return;
+      if (!response || response.error) throw Error(response?.error ?? 'Unable to load Claim Stake rates.');
+      rateResult = response;
+    } catch (failure) {
+      if (isCurrent()) rateError = failure.message;
+    } finally {
+      if (isCurrent()) {
+        rateRequest = null;
+        renderRates();
+      } else if (rateRequest === token) {
+        rateRequest = null;
+      }
+    }
+  }
+
   async function refresh({ force = false, backfill = false } = {}) {
     const { faction, playerProfile } = getRefreshContext();
     const key = JSON.stringify({ faction, playerProfile });
-    const rates = view.value === 'rates';
-    if (request?.key === key && request.rates === rates && !force) return;
+    if (request?.key === key && !force) return;
     clearTimeout(timer);
     if (identity !== key) {
       identity = key;
       result = null;
+      rateResult = rateRequest = rateError = null;
       for (const [field, select] of Object.entries(filters)) {
         if (field !== 'period') select.value = '';
       }
+      for (const select of Object.values(rateFilters)) select.value = '';
+      renderRates();
     }
     error = null;
     if (!playerProfile) {
       request = null;
       error = 'Configure a C4 player profile in Settings.';
-      render();
+      rateError = error;
+      renderHistory();
+      renderRates();
       return;
     }
-    const token = { key, rates };
+    if (!backfill) void refreshRates(faction, key);
+    const token = { key };
     request = token;
-    render();
+    renderHistory();
     let continueImport = false;
     const isCurrent = () => request === token && key === JSON.stringify(getRefreshContext());
     try {
-      const options = { faction, force, backfill, claimStakeRates: rates };
-      const response = await (consumption ? api.getDailyConsumptionTotal(options) : api.getDailyProduction(options));
+      const response = await readReport({ faction, force, backfill });
       if (!isCurrent()) return;
-      if (!response || response.error) throw Error(response?.error ?? `Unable to load ${rates ? 'Claim Stake rates' : report + ' history'}.`);
+      if (!response || response.error) throw Error(response?.error ?? `Unable to load ${report} history.`);
       result = response;
       continueImport = result.coverage?.scanning.importing || result.coverage?.crafting?.importing ||
         result.coverage?.stakes?.pending || result.coverage?.activities?.pending;
@@ -316,7 +345,7 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
     } finally {
       if (isCurrent()) {
         request = null;
-        render();
+        renderHistory();
         if (continueImport) timer = setTimeout(() => {
           if (key === JSON.stringify(getRefreshContext())) void refresh({ backfill: true });
         }, result.coverage.scanning.retry ? 8000 : 1500);
@@ -326,14 +355,11 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
     }
   }
 
-  for (const select of Object.values(filters)) select.addEventListener('change', render);
-  view.addEventListener('change', () => {
-    result = null;
-    void refresh();
-  });
+  for (const select of Object.values(filters)) select.addEventListener('change', renderHistory);
+  for (const select of Object.values(rateFilters)) select.addEventListener('change', renderRates);
   for (const button of buttons) button.addEventListener('click', () => {
     chart = button.dataset.c4ProductionChart;
-    render();
+    renderHistory();
   });
   filters.source.append(new Option('All sources', ''), ...availableSources.map(({ id, label }) => new Option(label, id)));
   filters.period.append(...C4MiningCharts.periods.map(([id, label]) => new Option(label, id)));
@@ -342,5 +368,6 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
   controls.hidden = false;
   if (consumption) window.C4ConsumptionUI = { refresh };
   else window.C4ProductionUI = { refresh };
-  render();
+  renderHistory();
+  renderRates();
 };

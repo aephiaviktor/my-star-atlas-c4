@@ -377,10 +377,6 @@
                 </select>
               </label>
               <div id="c4-production-controls" hidden>
-                <select aria-label="Report view" data-c4-production-view>
-                  <option value="history">History</option>
-                  <option value="rates">Gross Claim Stake Rates</option>
-                </select>
                 <select aria-label="Region" data-production-filter="region"></select>
                 <select aria-label="System" data-production-filter="system"></select>
                 <select aria-label="Planet" data-production-filter="planet"></select>
@@ -425,6 +421,21 @@
               </div>
             </section>
           </div>
+
+          <template id="c4-claim-stake-rates">
+            <section class="resource-card claim-stake-gross" aria-label="Gross Claim Stake Rates">
+              <h3 class="resource-card-title">Gross Claim Stake Rates</h3>
+              <div class="claim-stake-gross-filters" role="group" aria-label="Claim Stake rate filters">
+                <select aria-label="Region" data-production-filter="region"></select>
+                <select aria-label="System" data-production-filter="system"></select>
+                <select aria-label="Planet" data-production-filter="planet"></select>
+                <select aria-label="Asset" data-production-filter="asset"></select>
+                <select aria-label="Claim stake" data-production-filter="entity"></select>
+              </div>
+              <div class="activity-filter-note" role="status"></div>
+              <div class="claim-stake-gross-content"></div>
+            </section>
+          </template>
 
           <div class="production-panel" data-production-panel="consumption">
             <section id="c4-consumption-overview" hidden>

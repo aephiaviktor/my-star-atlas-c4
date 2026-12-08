@@ -1133,9 +1133,6 @@ select:focus {
 #c4-consumption-overview[hidden],
 .c4-production-layout > .consumption-subtab-bar,
 .c4-production-layout > .consumption-panel,
-.c4-production-layout .dashboard-grid[hidden],
-.c4-production-layout .earnings-chart-mode-switch[hidden],
-.c4-production-layout [data-production-filter][hidden],
 .c4-crafting-layout .activity-filter-bar > .activity-filter,
 .c4-production-layout .activity-filter-bar > .activity-filter {
   display: none;
@@ -1150,7 +1147,8 @@ select:focus {
 
 #c4-crafting-controls,
 #c4-production-controls,
-#c4-consumption-controls {
+#c4-consumption-controls,
+.claim-stake-gross-filters {
   display: flex;
   align-items: center;
   flex: 1 1 100%;
@@ -1165,7 +1163,7 @@ select:focus {
   flex: 0 1 170px;
 }
 
-:is(#c4-production-controls, #c4-consumption-controls) > select,
+:is(#c4-production-controls, #c4-consumption-controls, .claim-stake-gross-filters) > select,
 .c4-scanning-filters > select {
   width: auto;
   min-width: 115px;
@@ -1179,7 +1177,6 @@ select:focus {
 }
 
 :is(#c4-production-controls, #c4-consumption-controls) > [data-production-filter="entity"],
-:is(#c4-production-controls, #c4-consumption-controls) > [data-c4-production-view],
 :is(#c4-production-controls, #c4-consumption-controls) > [data-production-filter="period"] {
   min-width: 180px;
 }
@@ -1204,8 +1201,18 @@ select:focus {
   padding-block: 3px;
 }
 
-.claim-stake-gross-table {
-  grid-column: 1 / -1;
+.claim-stake-gross {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.claim-stake-gross-content {
+  overflow-x: auto;
+}
+
+.claim-stake-gross-table th {
+  white-space: normal;
 }
 
 .claim-stake-gross-table td:not(:first-child),
@@ -2796,12 +2803,10 @@ label {
 }
 
 .inv-bar-fill.positive {
-  background: #78d381;
   left: 50%;
 }
 
 .inv-bar-fill.negative {
-  background: #f87171;
   right: 50%;
 }
 
