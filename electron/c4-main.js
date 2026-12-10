@@ -286,7 +286,8 @@ if (!app.requestSingleInstanceLock()) {
           receipts = await ptr.readScanReceipts(profile, activity.scans, activity.awards);
           if (!forProduction) xpAwards = ptr.readScanXp(profile, activity.awards);
           const hasPatterns = !forProduction && (activity.scans.some(scan => scan.patternId != null) || receipts.size > 0);
-          const loadRegions = !forProduction && activity.scans.length > 0;
+          // Production still needs the loot-profile map for older receipts without a region.
+          const loadRegions = forProduction ? receipts.size > 0 : activity.scans.length > 0;
           if (receipts.size || hasPatterns || loadRegions) {
             const references = await getReferenceData().catch(() => null);
             [resources, patternNames, scanRegions] = await Promise.all([
