@@ -49,7 +49,7 @@ async function miningReport(history, kind, references, {
       ? 'Supplies are attributed when the next mining start is in the loading system. Net transfers are an allocation estimate.'
       : 'Production is recorded at successful unloads following a recorded mining start and stop. Ambiguous cargo is excluded.')
       + ` Transactions synced ${history.checkedAt.slice(0, 16).replace('T', ' ')} UTC.`
-    : 'Open Transactions and select Refresh data to import your PTR 3.2 history.';
+    : 'Fleet transaction history has not synced yet.';
   return {
     ok: true, accounting: true, kind, entries,
     totals: [...totals].map(([resource, quantity]) => ({

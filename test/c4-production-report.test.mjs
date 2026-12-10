@@ -72,6 +72,32 @@ test('Inventory refreshes share a snapshot and saved history is scoped to the pr
   assert.equal(captures, 1);
 });
 
+test('Inventory captures a new UTC day without a view and keeps downtime gaps blank', async t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-08T23:59:30Z') });
+  const inventory = createStarbaseInventory(db);
+  const capture = { maxAgeMs: 60 * 60_000 };
+  let captures = 0;
+  const load = async () => [starbase('a', ++captures * 10)];
+  await inventory.capture('profile', load, capture);
+  await inventory.capture('profile', load, capture);
+  assert.equal(captures, 1);
+
+  t.mock.timers.setTime(Date.parse('2026-12-09T00:00:00Z'));
+  await assert.rejects(inventory.capture('profile', async () => { throw Error('offline'); }, capture), /offline/);
+  t.mock.timers.tick(5 * 60_000);
+  await inventory.capture('profile', load, capture);
+  assert.equal(captures, 2);
+
+  t.mock.timers.setTime(Date.parse('2026-12-11T00:00:00Z'));
+  await inventory.capture('profile', load, capture);
+  const report = await inventory.read('profile', load, { faction: 'USTUR', period: '7', capture: false });
+  const days = report.assets.find(asset => asset.label === 'Food').days.slice(-4);
+  assert.deepEqual(days.map(({ value }) => value), [10, 20, null, 30]);
+  assert.equal(captures, 3);
+});
+
 test('daily Production combines matching cargo IDs and retains each source and proven location', () => {
   const baselines = resolveCraftingUnits([{
     id: 'job', time: '2026-12-06T00:01:00Z', source: 'hab', system: 'css', recipe: 'recipe', batches: '2',

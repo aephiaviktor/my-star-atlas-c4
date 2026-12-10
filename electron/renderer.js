@@ -4607,7 +4607,7 @@ function invSyncMethodToggle() {
   }
 }
 
-async function refreshInventory({ force = false, capture = true } = {}) {
+async function refreshInventory({ force = false, capture = true, quiet = false } = {}) {
   if (!invRefs.starbaseSelect) return;
   const { faction, playerProfile } = getRefreshContext();
   const c4 = Boolean(api.ptrTransactions);
@@ -4623,8 +4623,10 @@ async function refreshInventory({ force = false, capture = true } = {}) {
   }
   const starbase = invSelectedStarbase === '__all__' ? '' : invSelectedStarbase;
   if (c4) {
-    latestInventoryResult = null;
-    invRenderEmpty('Loading inventory…');
+    if (!quiet) {
+      latestInventoryResult = null;
+      invRenderEmpty('Loading inventory…');
+    }
     try {
       const result = await api.getInventory({ faction, starbase, period: invPeriod(), capture, force });
       if (isCurrent()) renderInventory(result);
@@ -10182,6 +10184,21 @@ async function loadInitialState() {
   updateSettingsStatus(settings);
   void checkForUpdates();
   initInventory();
+  if (profileName === 'C4') {
+    let refreshing = false;
+    setInterval(async () => {
+      if (refreshing || currentSection !== 'production' || currentSubtab === 'scanning' || !getActivePlayerProfile()) return;
+      refreshing = true;
+      try {
+        if (currentSubtab === 'inventory') await refreshInventory({ capture: false, quiet: true });
+        else await refreshVisibleProductionSubtab();
+      } catch (error) {
+        console.warn('Automatic C4 report refresh failed:', error);
+      } finally {
+        refreshing = false;
+      }
+    }, 5 * 60_000);
+  }
   setNextRendererTelemetryTrigger('startup');
   void loadVisibleThenPrefetch(refreshVisibleFactionViews).then(runMarketplaceBackgroundSync);
   setInterval(runMarketplaceBackgroundSync, MARKETPLACE_SYNC_INTERVAL_MS);

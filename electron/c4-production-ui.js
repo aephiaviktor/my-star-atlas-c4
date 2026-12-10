@@ -139,7 +139,7 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
       if (mining.error) {
         notes.push('Mining history incomplete');
         details.push(mining.error);
-      } else if (!mining.checkedAt) notes.push('Select Refresh data to import fleet history');
+      } else if (!mining.checkedAt) notes.push('Fleet transaction history has not synced yet');
       else notes.push(`Fleet history synced ${mining.checkedAt.slice(0, 16).replace('T', ' ')} UTC`);
       if (mining.missingDates?.length) notes.push('Ambiguous mining unloads excluded');
     }
@@ -159,7 +159,7 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
         else if (activity?.status?.some(status => status !== 'watching')) notes.push('Waiting for finalized account updates');
         if (source === 'cargo') {
           notes.push('Verified Fuel burn on matched deliveries');
-          if (!activity?.fleetHistory) notes.push('Select Refresh data to import fleet history');
+          if (!activity?.fleetHistory) notes.push('Fleet transaction history has not synced yet');
         }
         if (source === 'upgrading') notes.push('Verified materials installed at starbases');
         if (source === 'combat') notes.push('Verified travel Fuel, Ammunition and Repair Kits');

@@ -384,6 +384,32 @@ test('PTR sync excludes older phases, resumes safely and orders reused fleet add
   assert.deepEqual(fetched, [failedClose.signature]);
 });
 
+test('automatic fleet sync shares fresh history and retries an interrupted import', async t => {
+  const store = new PtrStore(':memory:');
+  t.after(() => store.close());
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-10T12:00:00Z') });
+  let requests = 0;
+  let offline = false;
+  const sync = createPtrSync(store, { rpc: { async call(method) {
+    assert.equal(method, 'getProgramAccounts');
+    requests++;
+    if (offline) throw Error('Archive unavailable');
+    return [];
+  } } });
+  assert.deepEqual(await Promise.all([sync.sync(profile, { force: false }), sync.sync(profile, { force: false })]), [0, 0]);
+  assert.equal(await sync.sync(profile, { force: false }), null);
+  assert.equal(requests, 1);
+  t.mock.timers.tick(5 * 60_000);
+  offline = true;
+  await assert.rejects(sync.sync(profile, { force: false }), /Archive unavailable/);
+  await assert.rejects(sync.sync(profile, { force: false }), /Archive unavailable/);
+  assert.equal(requests, 2);
+  offline = false;
+  t.mock.timers.tick(60_000);
+  assert.equal(await sync.sync(profile, { force: false }), 0);
+  assert.equal(requests, 3);
+});
+
 test('recent roles refresh despite a stale archive and retain evidence when another fleet fails', async t => {
   const store = new PtrStore(':memory:');
   t.after(() => store.close());

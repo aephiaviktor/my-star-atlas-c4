@@ -47,6 +47,7 @@ if (!app.requestSingleInstanceLock()) {
     handle('settings:save', async input => {
       const saved = await settings.save(input);
       void watchReceipts(saved);
+      void captureInventories();
       return saved;
     });
     void settings.get().then(watchReceipts).catch(() => {});
@@ -100,9 +101,36 @@ if (!app.requestSingleInstanceLock()) {
     const snapshots = new DatabaseSync(path.join(app.getPath('userData'), 'fleet-snapshots.sqlite'));
     const fleetHistory = createFleetHistory(snapshots);
     const starbaseInventory = createStarbaseInventory(snapshots);
-    app.on('will-quit', () => snapshots.close());
     const accountCache = createSessionCache(snapshots);
     const accountCacheKey = (kind, faction, profile) => JSON.stringify(['zink-ptr', kind, faction, profile]);
+    const inventoryKey = (faction, profile) => accountCacheKey('starbase-inventory', faction, profile);
+    const loadInventory = async profile => (await getReferenceData()).loadStarbaseInventory(profile);
+    let inventoryCapture;
+    function captureInventories() {
+      if (stopping || inventoryCapture) return inventoryCapture;
+      inventoryCapture = settings.get().then(async saved => {
+        for (const [faction, profile] of Object.entries(saved.playerProfiles ?? {})) {
+          if (stopping) break;
+          if (!profile) continue;
+          try {
+            await starbaseInventory.capture(inventoryKey(faction, profile), () => loadInventory(profile),
+              { maxAgeMs: 60 * 60_000 });
+          } catch (error) {
+            console.warn('Inventory snapshot failed:', error.message);
+          }
+        }
+      }).catch(error => console.warn('Inventory snapshots unavailable:', error.message))
+        .finally(() => { inventoryCapture = null; });
+      return inventoryCapture;
+    }
+    const inventoryTimer = setInterval(captureInventories, 5 * 60_000);
+    inventoryTimer.unref();
+    app.on('will-quit', () => {
+      clearInterval(inventoryTimer);
+      starbaseInventory.dispose();
+      snapshots.close();
+    });
+    void captureInventories();
     const readFleet = (faction, profile, force = false) => accountCache.get(
       accountCacheKey('fleets', faction, profile), async () => {
         const result = await loadFleets(profile);
@@ -123,8 +151,7 @@ if (!app.requestSingleInstanceLock()) {
     handle('inventory:daily', async (options = {}) => {
       const { faction, profile } = profileFor(await settings.get(), options.faction);
       if (!profile) return { ok: false, error: 'Configure a C4 player profile in Settings.' };
-      return starbaseInventory.read(accountCacheKey('starbase-inventory', faction, profile),
-        async () => (await getReferenceData()).loadStarbaseInventory(profile), {
+      return starbaseInventory.read(inventoryKey(faction, profile), () => loadInventory(profile), {
           faction, starbase: options.starbase, period: options.period,
           capture: options.capture !== false, force: options.force === true,
         });
@@ -232,10 +259,8 @@ if (!app.requestSingleInstanceLock()) {
     async function readMiningHistory(profile, force) {
       const ptr = await getPtrSync();
       let warning;
-      if (force) {
-        try { await ptr.sync(profile); }
-        catch (error) { warning = 'Fleet sync interrupted. ' + error.message; }
-      }
+      try { await ptr.sync(profile, { force }); }
+      catch (error) { warning = 'Fleet sync interrupted. ' + error.message; }
       try {
         return { history: await ptr.readHistory(profile), warning };
       } catch (error) {
@@ -355,7 +380,7 @@ if (!app.requestSingleInstanceLock()) {
         miningRequest,
         readScanning(owner, { ...options, fleetFilter: '', period: 'launch' }, false),
         readStakeResources(owner.profile, options.force === true, 'consumption').catch(error => ({ warning: error.message })),
-        readActivityResources(owner, options.force ? miningRequest : null).catch(error => ({ warning: error.message })),
+        readActivityResources(owner, miningRequest).catch(error => ({ warning: error.message })),
         readRawMaterialIds(),
       ]);
       return {

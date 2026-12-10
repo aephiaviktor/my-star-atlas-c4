@@ -17,6 +17,8 @@ const COMMITMENT = 'finalized';
 const PTR_RPC_URL = 'https://testnet-rpc.z.ink';
 const FLEET_DISCRIMINATOR = getBase58Decoder().decode(sage.getFleetDiscriminatorBytes());
 const TRANSACTION_BATCH_SIZE = 10;
+const FLEET_HISTORY_MAX_AGE_MS = 5 * 60_000;
+const FLEET_HISTORY_RETRY_MS = 60_000;
 // Fixed Fleet label after the discriminator, header, addresses and faction fields.
 const FLEET_LABEL_SLICE = { offset: 141, length: 64 };
 
@@ -239,6 +241,7 @@ function snapshot(store, profile, recentLimit) {
 
 export function createPtrSync(store, { rpc = createPtrRpc(), loadClaimStakeBuildingCatalog } = {}) {
   const pending = new Map();
+  const syncFailures = new Map();
   const activityByProfile = new Map();
   const scanActivityByProfile = new Map();
   const readScanReceipts = createScanReceiptReader(store, rpc);
@@ -368,11 +371,22 @@ export function createPtrSync(store, { rpc = createPtrRpc(), loadClaimStakeBuild
         ? recentFleetRoles.refresh(owner, fleets, archivedRoles, force)
         : { snapshots: store.recentRoles(owner), failed: [] };
     },
-    sync(profile) {
+    sync(profile, { force = true } = {}) {
       const owner = address(profile);
-      if (!pending.has(owner)) {
-        pending.set(owner, sync(owner).finally(() => pending.delete(owner)));
+      if (pending.has(owner)) return pending.get(owner);
+      if (!force) {
+        const now = Date.now();
+        const failure = syncFailures.get(owner);
+        if (failure && now - failure.at < FLEET_HISTORY_RETRY_MS) return Promise.reject(failure.error);
+        if (now - Date.parse(store.checkedAt(owner)) < FLEET_HISTORY_MAX_AGE_MS) return Promise.resolve(null);
       }
+      pending.set(owner, sync(owner).then(count => {
+        syncFailures.delete(owner);
+        return count;
+      }, error => {
+        syncFailures.set(owner, { at: Date.now(), error });
+        throw error;
+      }).finally(() => pending.delete(owner)));
       return pending.get(owner);
     },
   };

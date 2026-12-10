@@ -61,24 +61,36 @@ function createStarbaseInventory(database) {
     ) WITHOUT ROWID
   `);
   const read = database.prepare('SELECT snapshot FROM starbase_inventory_day WHERE profile_key = ? ORDER BY day');
+  const latest = database.prepare('SELECT day, snapshot FROM starbase_inventory_day WHERE profile_key = ? ORDER BY day DESC LIMIT 1');
   const write = database.prepare('INSERT OR REPLACE INTO starbase_inventory_day VALUES (?, ?, ?)');
   const pending = new Map();
+  let disposed = false;
+
+  function captureSnapshot(key, load, { force = false, maxAgeMs = REFRESH_INTERVAL_MS } = {}) {
+    if (disposed || pending.has(key)) return pending.get(key);
+    const now = new Date();
+    const previous = latest.get(key);
+    if (!force && previous?.day === now.toISOString().slice(0, 10) &&
+        now - Date.parse(JSON.parse(previous.snapshot).checkedAt) < maxAgeMs) return;
+    const task = Promise.resolve().then(load).then(starbases => {
+      if (disposed) return;
+      const checkedAt = new Date().toISOString();
+      write.run(key, checkedAt.slice(0, 10), JSON.stringify({ checkedAt, starbases }));
+    }).finally(() => pending.delete(key));
+    pending.set(key, task);
+    return task;
+  }
+
   return {
+    capture: captureSnapshot,
+    dispose() { disposed = true; },
     async read(key, load, { faction, starbase, period, capture = true, force = false }) {
       let history = read.all(key).map(row => JSON.parse(row.snapshot));
       let warning;
-      if (capture && (force || !history.length || Date.now() - Date.parse(history.at(-1).checkedAt) >= REFRESH_INTERVAL_MS)) {
-        if (!pending.has(key)) {
-          const task = Promise.resolve().then(load).then(starbases => {
-            const checkedAt = new Date().toISOString();
-            write.run(key, checkedAt.slice(0, 10), JSON.stringify({ checkedAt, starbases }));
-          }).finally(() => pending.delete(key));
-          pending.set(key, task);
-        }
-      }
-      if (pending.has(key)) {
+      const task = capture ? captureSnapshot(key, load, { force }) : pending.get(key);
+      if (task) {
         try {
-          await pending.get(key);
+          await task;
           history = read.all(key).map(row => JSON.parse(row.snapshot));
         } catch (error) {
           if (!history.length) return { ok: false, error: 'Could not load starbase inventory. ' + error.message };
