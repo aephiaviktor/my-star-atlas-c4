@@ -1855,6 +1855,20 @@
             <button id="send-rpc-limiter-btn" class="ghost-button" type="button">Send settings to RPC Limiter</button>
           </section>
 
+          <section class="settings-section" id="inventory-collector-settings" hidden>
+            <h3>Inventory Collector</h3>
+            <label>
+              Collector URL
+              <input name="inventoryCollectorUrl" type="url" autocomplete="off" spellcheck="false"
+                placeholder="https://collector.example.com/inventory" />
+              <small>Leave blank to use local snapshots only.</small>
+            </label>
+            <label>
+              Collector access token
+              <input name="inventoryCollectorToken" type="password" autocomplete="new-password" spellcheck="false" />
+            </label>
+          </section>
+
           <div class="settings-actions">
             <button id="save-settings-btn" type="submit">Save Settings</button>
             <span id="save-status" role="status"></span>

@@ -96,11 +96,13 @@ if (!app.requestSingleInstanceLock()) {
     const { DatabaseSync } = require('node:sqlite');
     const { createFleetHistory } = require('./c4-fleet-history');
     const { createStarbaseInventory } = require('./c4-starbase-inventory');
+    const { createInventoryCollectorSync } = require('./c4-inventory-collector-sync');
     const { currentFleetRole } = require('./c4-fleet-activity');
     const { loadFleets } = require('./c4-fleets');
     const snapshots = new DatabaseSync(path.join(app.getPath('userData'), 'fleet-snapshots.sqlite'));
     const fleetHistory = createFleetHistory(snapshots);
     const starbaseInventory = createStarbaseInventory(snapshots);
+    const inventoryCollector = createInventoryCollectorSync(starbaseInventory);
     const accountCache = createSessionCache(snapshots);
     const accountCacheKey = (kind, faction, profile) => JSON.stringify(['zink-ptr', kind, faction, profile]);
     const inventoryKey = (faction, profile) => accountCacheKey('starbase-inventory', faction, profile);
@@ -108,17 +110,17 @@ if (!app.requestSingleInstanceLock()) {
     let inventoryCapture;
     function captureInventories() {
       if (stopping || inventoryCapture) return inventoryCapture;
-      inventoryCapture = settings.get().then(async saved => {
-        for (const [faction, profile] of Object.entries(saved.playerProfiles ?? {})) {
-          if (stopping) break;
-          if (!profile) continue;
-          try {
-            await starbaseInventory.capture(inventoryKey(faction, profile), () => loadInventory(profile),
-              { maxAgeMs: 60 * 60_000 });
-          } catch (error) {
-            console.warn('Inventory snapshot failed:', error.message);
-          }
-        }
+      inventoryCapture = settings.getInventoryConfig().then(async saved => {
+        if (stopping) return;
+        await Promise.all(Object.entries(saved.playerProfiles ?? {}).filter(([, profile]) => profile)
+          .map(async ([faction, profile]) => {
+            const key = inventoryKey(faction, profile);
+            await Promise.all([
+              inventoryCollector.sync(key, profile, saved.collector),
+              Promise.resolve(starbaseInventory.capture(key, () => loadInventory(profile),
+                { maxAgeMs: 60 * 60_000 })).catch(error => console.warn('Inventory snapshot failed:', error.message)),
+            ]);
+          }));
       }).catch(error => console.warn('Inventory snapshots unavailable:', error.message))
         .finally(() => { inventoryCapture = null; });
       return inventoryCapture;
@@ -127,6 +129,7 @@ if (!app.requestSingleInstanceLock()) {
     inventoryTimer.unref();
     app.on('will-quit', () => {
       clearInterval(inventoryTimer);
+      inventoryCollector.dispose();
       starbaseInventory.dispose();
       snapshots.close();
     });
@@ -149,12 +152,19 @@ if (!app.requestSingleInstanceLock()) {
       return { faction: selected, profile: saved.playerProfiles?.[selected] };
     }
     handle('inventory:daily', async (options = {}) => {
-      const { faction, profile } = profileFor(await settings.get(), options.faction);
+      const saved = await settings.getInventoryConfig();
+      const { faction, profile } = profileFor(saved, options.faction);
       if (!profile) return { ok: false, error: 'Configure a C4 player profile in Settings.' };
-      return starbaseInventory.read(inventoryKey(faction, profile), () => loadInventory(profile), {
-          faction, starbase: options.starbase, period: options.period,
-          capture: options.capture !== false, force: options.force === true,
-        });
+      const key = inventoryKey(faction, profile);
+      const force = options.force === true;
+      const collector = await inventoryCollector.sync(key, profile, saved.collector, { force });
+      if (stopping) return { ok: false, error: 'Inventory is shutting down.' };
+      return {
+        ...await starbaseInventory.read(key, () => loadInventory(profile), {
+          faction, starbase: options.starbase, period: options.period, capture: options.capture !== false, force,
+        }),
+        collector,
+      };
     });
     handle('claim-stakes:list', async (options = {}) => {
       const { faction, profile } = profileFor(await settings.get(), options.faction);

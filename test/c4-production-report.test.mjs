@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { once } from 'node:events';
 import { resolveCraftingUnits } from '../electron/c4-crafting-output.mjs';
 import production from '../electron/c4-production-report.js';
 import scanning from '../electron/c4-scanning-report.js';
 import charts from '../electron/c4-report-charts.js';
 import { createStarbaseInventory, inventoryReport } from '../electron/c4-starbase-inventory.js';
+import { createInventoryCollector } from '../electron/c4-inventory-collector.mjs';
+import { createInventoryCollectorSync } from '../electron/c4-inventory-collector-sync.js';
+import { createC4Settings } from '../electron/c4-settings.js';
 import { DatabaseSync } from 'node:sqlite';
 
 const { productionReport, consumptionReport, summarizeProduction, assetOptions, sources, feeAsset } = production;
@@ -96,6 +100,119 @@ test('Inventory captures a new UTC day without a view and keeps downtime gaps bl
   const days = report.assets.find(asset => asset.label === 'Food').days.slice(-4);
   assert.deepEqual(days.map(({ value }) => value), [10, 20, null, 30]);
   assert.equal(captures, 3);
+});
+
+test('Inventory collector retries across midnight and desktop sync recovers days recorded while it was closed', async t => {
+  const serverDb = new DatabaseSync(':memory:');
+  const clientDb = new DatabaseSync(':memory:');
+  const token = 'a'.repeat(43);
+  const profile = '1'.repeat(32);
+  const base = '2'.repeat(32);
+  const warnings = [];
+  let captures = 0;
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-08T23:59:30Z') });
+  const setTime = time => t.mock.timers.setTime(Date.parse(time));
+  const collector = createInventoryCollector({
+    database: serverDb, profiles: [profile], token,
+    loadInventory: async () => {
+      captures += 1;
+      if (captures === 2) throw Error('RPC unavailable');
+      return [starbase(base, captures * 10)];
+    },
+    logger: { info() {}, warn(message) { warnings.push(message); } },
+  });
+  collector.server.listen(0, '127.0.0.1');
+  await once(collector.server, 'listening');
+  const client = createStarbaseInventory(clientDb);
+  const sync = createInventoryCollectorSync(client);
+  t.after(async () => {
+    sync.dispose();
+    await collector.stop();
+    serverDb.close();
+    clientDb.close();
+  });
+  const url = `http://127.0.0.1:${collector.server.address().port}/inventory`;
+  const connection = { url, token };
+  await collector.poll();
+  await collector.poll();
+  setTime('2026-12-09T00:00:00Z');
+  await collector.poll();
+  setTime('2026-12-09T00:05:00Z');
+  await collector.poll();
+  setTime('2026-12-10T00:02:00Z');
+  await collector.poll();
+  assert.equal(captures, 4);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /Retrying/);
+  assert.deepEqual(client.list('ustur'), []);
+
+  const status = await sync.sync('ustur', profile, connection);
+  assert.deepEqual(status, { latestAt: '2026-12-10T00:02:00.000Z', missedDays: 0 });
+  assert.deepEqual(client.list('ustur').map(row => row.starbases[0].items[0].quantity), ['10', '30', '40']);
+  const stranger = await fetch(`${url}?profile=${profile}`);
+  assert.equal(stranger.status, 401);
+  const other = await fetch(`${url}?profile=${base}`, { headers: { Authorization: `Bearer ${token}` } });
+  assert.equal(other.status, 404);
+  setTime('2026-12-10T00:03:00Z');
+  await client.capture('ustur', async () => [starbase(base, 100)], { force: true });
+  await sync.sync('ustur', profile, connection, { force: true });
+  assert.equal(client.latest('ustur').starbases[0].items[0].quantity, '100');
+  setTime('2026-12-12T00:05:00Z');
+  await collector.poll();
+  assert.equal((await sync.sync('ustur', profile, connection)).missedDays, 1);
+  assert.match(warnings.at(-1), /missing Inventory snapshots/);
+  const report = await client.read('ustur', null, { faction: 'USTUR', period: '7', capture: false });
+  assert.deepEqual(report.assets.find(asset => asset.label === 'Food').days.slice(-5).map(day => day.value),
+    [10, 30, 100, null, 50]);
+});
+
+test('Inventory sync imports multiple pages and retains completed data when authentication fails', async t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const inventory = createStarbaseInventory(db);
+  const profile = '1'.repeat(32);
+  const start = Date.parse('2026-11-01T00:00:00Z');
+  const snapshots = Array.from({ length: 31 }, (_, i) => ({
+    checkedAt: new Date(start + i * 86_400_000).toISOString(),
+    starbases: [],
+  }));
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-02T00:00:00Z') });
+  const pages = [snapshots.slice(0, 30), snapshots.slice(30)];
+  const queries = [];
+  const sync = createInventoryCollectorSync(inventory, { fetchImpl: async (url, opts) => {
+    queries.push(url.searchParams.get('after'));
+    assert.equal(opts.redirect, 'error');
+    const records = pages.shift();
+    if (!records) return new Response(null, { status: 401 });
+    return Response.json({ version: 1, profile, startedOn: '2026-11-01', missedDays: 0,
+      latestAt: snapshots.at(-1).checkedAt, snapshots: records, more: pages.length > 0 });
+  } });
+  const connection = { url: 'https://inventory.example.test/inventory', token: 'a'.repeat(43) };
+  const result = await sync.sync('ustur', profile, connection);
+  assert.equal(result.latestAt, snapshots.at(-1).checkedAt);
+  assert.deepEqual(inventory.list('ustur'), snapshots);
+  const failure = await sync.sync('ustur', profile, connection, { force: true });
+  assert.match(failure.warning, /sync unavailable/);
+  assert.deepEqual(queries, [null, '2026-11-30', '2026-12-01']);
+  assert.deepEqual(inventory.list('ustur'), snapshots);
+});
+
+test('Inventory collector credentials stay out of public settings and cannot follow an edited URL', async () => {
+  let stored;
+  const settings = createC4Settings({
+    read: async () => stored ?? {},
+    update: async value => { stored = value; },
+  });
+  const url = 'https://inventory.example.test/inventory';
+  const token = 'a'.repeat(43);
+  const result = await settings.save({ inventoryCollectorUrl: url, inventoryCollectorToken: token });
+  assert.equal(result.inventoryCollectorToken, undefined);
+  assert.equal(result.secureSettingsStatus.inventoryCollectorToken, true);
+  await assert.rejects(settings.save({ inventoryCollectorUrl: 'https://other.example.test/inventory' }), /access token/);
+  assert.deepEqual((await settings.getInventoryConfig()).collector, { url, token });
+  await assert.rejects(settings.save({ inventoryCollectorUrl: 'http://inventory.example.test/inventory' }), /HTTPS/);
+  await settings.save({ inventoryCollectorUrl: '' });
+  assert.equal((await settings.getInventoryConfig()).collector, null);
 });
 
 test('daily Production combines matching cargo IDs and retains each source and proven location', () => {

@@ -60,9 +60,16 @@ function createStarbaseInventory(database) {
       PRIMARY KEY (profile_key, day)
     ) WITHOUT ROWID
   `);
-  const read = database.prepare('SELECT snapshot FROM starbase_inventory_day WHERE profile_key = ? ORDER BY day');
+  const read = database.prepare('SELECT snapshot FROM starbase_inventory_day WHERE profile_key = ? AND day > ? ORDER BY day LIMIT ?');
+  const readDays = database.prepare('SELECT day FROM starbase_inventory_day WHERE profile_key = ? ORDER BY day');
   const latest = database.prepare('SELECT day, snapshot FROM starbase_inventory_day WHERE profile_key = ? ORDER BY day DESC LIMIT 1');
-  const write = database.prepare('INSERT OR REPLACE INTO starbase_inventory_day VALUES (?, ?, ?)');
+  const write = database.prepare(`
+    INSERT INTO starbase_inventory_day VALUES (?, ?, ?)
+    ON CONFLICT (profile_key, day) DO UPDATE SET snapshot = excluded.snapshot
+    WHERE json_extract(excluded.snapshot, '$.checkedAt') > json_extract(starbase_inventory_day.snapshot, '$.checkedAt')
+  `);
+  const list = (key, after = '', limit = -1) => read.all(key, after, limit).map(row => JSON.parse(row.snapshot));
+  const save = (key, snapshot) => write.run(key, snapshot.checkedAt.slice(0, 10), JSON.stringify(snapshot));
   const pending = new Map();
   let disposed = false;
 
@@ -75,7 +82,7 @@ function createStarbaseInventory(database) {
     const task = Promise.resolve().then(load).then(starbases => {
       if (disposed) return;
       const checkedAt = new Date().toISOString();
-      write.run(key, checkedAt.slice(0, 10), JSON.stringify({ checkedAt, starbases }));
+      save(key, { checkedAt, starbases });
     }).finally(() => pending.delete(key));
     pending.set(key, task);
     return task;
@@ -83,16 +90,31 @@ function createStarbaseInventory(database) {
 
   return {
     capture: captureSnapshot,
+    list,
+    dates: key => readDays.all(key).map(row => row.day),
+    latest: key => JSON.parse(latest.get(key)?.snapshot ?? 'null'),
+    merge(key, records) {
+      if (disposed || !records.length) return;
+      database.exec('BEGIN');
+      try {
+        for (const snapshot of records) save(key, snapshot);
+        database.exec('COMMIT');
+      } catch (error) {
+        database.exec('ROLLBACK');
+        throw error;
+      }
+    },
     dispose() { disposed = true; },
     async read(key, load, { faction, starbase, period, capture = true, force = false }) {
-      let history = read.all(key).map(row => JSON.parse(row.snapshot));
+      let history = list(key);
       let warning;
       const task = capture ? captureSnapshot(key, load, { force }) : pending.get(key);
       if (task) {
         try {
           await task;
-          history = read.all(key).map(row => JSON.parse(row.snapshot));
+          history = list(key);
         } catch (error) {
+          history = list(key);
           if (!history.length) return { ok: false, error: 'Could not load starbase inventory. ' + error.message };
           warning = 'Refresh failed. Showing saved inventory.';
         }

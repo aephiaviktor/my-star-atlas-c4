@@ -42,8 +42,8 @@ function claimStakeFuelCapacity(buildings) {
   return capacity.toString();
 }
 
-export function createMiningReferenceData() {
-  const context = createSageContext({ cluster: 'zink-ptr', rpc: createSolanaRpc('https://testnet-rpc.z.ink') });
+export function createMiningReferenceData({ rpc = createSolanaRpc('https://testnet-rpc.z.ink') } = {}) {
+  const context = createSageContext({ cluster: 'zink-ptr', rpc });
   const systems = new Map();
   const bodies = new Map();
   const recipes = new Map();
@@ -110,7 +110,7 @@ export function createMiningReferenceData() {
     },
     async loadStarbaseInventory(profile) {
       const character = await getCharacterForProfile(context, address(profile), OPTIONS);
-      const starbases = await getStarbasePlayersByCharacter(context, character.address, OPTIONS);
+      const starbases = await getStarbasePlayersByCharacter(context, character.address, { ...OPTIONS, refresh: true });
       return Promise.all(starbases.map(async ({ system, cargo }) => ({
         id: system.address,
         label: (await readSystem(system.address))?.name ?? system.address,

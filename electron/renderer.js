@@ -1795,6 +1795,10 @@ function getFormPayload() {
     rpcUrl: String(data.get('rpcUrl') || ''),
     rpcRequestsPerSecond: String(data.get('rpcRequestsPerSecond') || ''),
     providerRole: data.get('providerRole') ? 'fallback' : 'main',
+    ...(api.ptrTransactions && {
+      inventoryCollectorUrl: String(data.get('inventoryCollectorUrl') || ''),
+      inventoryCollectorToken: String(data.get('inventoryCollectorToken') || ''),
+    }),
   };
 }
 
@@ -1818,6 +1822,7 @@ function setFormValues(settings) {
   const secureLabels = {
     aephiaApiKey: 'Aephia API key',
     rpcUrl: 'RPC URL',
+    inventoryCollectorToken: 'collector access token',
   };
   for (const [key, label] of Object.entries(secureLabels)) {
     const field = form.elements[key];
@@ -4175,7 +4180,7 @@ function invRenderLineChart(wrap, singleAsset, opts, multiAssets) {
   const innerWidth = width - padding.left - padding.right;
   const innerHeight = height - padding.top - padding.bottom;
 
-  // Determine common X axis (day index 0..13) and Y range across the
+  // Determine the common X axis (day index) and Y range across the
   // assets that are actually visible. Hiding the big-ticket assets
   // shouldn't leave a small asset flat-lined at the bottom — the axis
   // resizes to whatever's on screen, so the line movement stays
@@ -4267,19 +4272,27 @@ function invRenderLineChart(wrap, singleAsset, opts, multiAssets) {
       points.push({ x, y, day: d, asset, color, index: i });
     }
     if (points.length < 1) continue;
-    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    const coordinates = ({ x, y }) => `${x.toFixed(2)} ${y.toFixed(2)}`;
+    const gaps = [];
     const d = points.map((p, idx) => {
-      const command = points[idx - 1]?.index === p.index - 1 ? 'L' : 'M';
-      return `${command} ${p.x.toFixed(2)} ${p.y.toFixed(2)}`;
+      const previous = points[idx - 1];
+      if (previous?.index === p.index - 1) return `L ${coordinates(p)}`;
+      if (previous && api.ptrTransactions) gaps.push(`M ${coordinates(previous)} L ${coordinates(p)}`);
+      return `M ${coordinates(p)}`;
     }).join(' ');
-    path.setAttribute('d', d);
-    path.setAttribute('fill', 'none');
-    path.setAttribute('stroke', color);
-    path.setAttribute('stroke-width', String(opts.strokeWidth || 3));
-    path.setAttribute('stroke-linecap', 'round');
-    path.setAttribute('stroke-linejoin', 'round');
-    path.setAttribute('opacity', '0.9');
-    svg.appendChild(path);
+    for (const [commands, isGap] of [[d, false], [gaps.join(' '), true]]) {
+      if (!commands) continue;
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', commands);
+      path.setAttribute('fill', 'none');
+      path.setAttribute('stroke', color);
+      path.setAttribute('stroke-width', String(opts.strokeWidth || 3));
+      path.setAttribute('stroke-linecap', 'round');
+      path.setAttribute('stroke-linejoin', 'round');
+      path.setAttribute('opacity', '0.9');
+      if (isGap) path.setAttribute('stroke-dasharray', '4 5');
+      svg.appendChild(path);
+    }
     for (const [idx, p] of points.entries()) {
       if (points[idx - 1]?.index !== p.index - 1 && points[idx + 1]?.index !== p.index + 1) {
         const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
@@ -4570,6 +4583,23 @@ function renderInventory(result) {
     const notes = ['UTC'];
     if (api.ptrTransactions) {
       notes.push(result.firstObservation ? `Recorded since ${result.firstObservation.slice(0, 10)}` : 'No snapshots recorded');
+      const days = result.assets?.[0]?.days ?? [];
+      const firstRecorded = days.findIndex(day => Number.isFinite(day.value));
+      const lastRecorded = days.findLastIndex(day => Number.isFinite(day.value));
+      if (firstRecorded >= 0 && days.slice(firstRecorded + 1, lastRecorded).some(day => !Number.isFinite(day.value))) {
+        notes.push('Dashed lines span missing snapshots');
+      }
+      if (result.collector) {
+        const { latestAt, missedDays, warning } = result.collector;
+        if (latestAt) {
+          notes.push(`Collector last snapshot ${latestAt.slice(0, 16).replace('T', ' ')} UTC`);
+          if (Date.now() - Date.parse(latestAt) > 2 * 60 * 60_000) notes.push('Collector snapshot overdue');
+        } else if (!warning) {
+          notes.push('Collector awaiting first snapshot');
+        }
+        if (missedDays > 0) notes.push(`Collector missed ${missedDays} UTC day${missedDays === 1 ? '' : 's'}`);
+        if (warning) notes.push(warning);
+      }
       if (result.warning) notes.push(result.warning);
     }
     invRefs.factionNote.textContent = notes.join(' · ');
@@ -4649,6 +4679,7 @@ async function refreshInventory({ force = false, capture = true, quiet = false }
 }
 
 function initInventory() {
+  if (api.ptrTransactions) document.getElementById('inventory-collector-settings').hidden = false;
   invRefs.starbaseSelect = document.getElementById('inv-starbase-select');
   invRefs.periodSelect = document.getElementById('inv-period-select');
   invRefs.factionNote = document.getElementById('inv-faction-note');
@@ -10803,6 +10834,11 @@ async function applySettingsSave(submitted, orchestrationGeneration) {
   setFormValues(saved);
   updateFactionButtons(saved);
   updateSettingsStatus(saved);
+  if (api.ptrTransactions && currentSection === 'production' && currentSubtab === 'inventory' &&
+      !impact.dataChanged && (previous.inventoryCollectorUrl !== saved.inventoryCollectorUrl ||
+        String(submitted.inventoryCollectorToken || '').trim())) {
+    void refreshInventory({ force: true, quiet: true });
+  }
   if (impact.dataChanged) {
     if (visibleAffected) {
       const force = impact.influxSourceChanged || impact.optimizationBucketChanged || impact.earningsSourceChanged;
@@ -10831,7 +10867,7 @@ form.addEventListener('submit', async (event) => {
     setTimeout(() => { if (saveStatus.textContent === 'Saved') saveStatus.textContent = ''; }, 2200);
   } catch (error) {
     console.error(error);
-    if (generation === settingsSaveGeneration) saveStatus.textContent = 'Save failed';
+    if (generation === settingsSaveGeneration) saveStatus.textContent = api.ptrTransactions ? error.message : 'Save failed';
   }
 });
 

@@ -2333,6 +2333,10 @@ select:focus {
   padding: 14px;
 }
 
+.settings-section[hidden] {
+  display: none;
+}
+
 .settings-section h3 {
   margin: 0;
   color: var(--orange);
