@@ -96,6 +96,7 @@
               <button class="subtab-button" type="button" data-subtab="crafting" aria-selected="false">Crafting</button>
               <button class="subtab-button" type="button" data-subtab="production" aria-selected="false">Production</button>
               <button class="subtab-button" type="button" data-subtab="consumption" aria-selected="false">Consumption</button>
+              <button class="subtab-button" type="button" id="asset-flow-tab" data-subtab="asset-flow" role="tab" aria-controls="asset-flow-panel" aria-selected="false" hidden>Asset Flow</button>
               <button class="subtab-button" type="button" data-subtab="inventory" aria-selected="false">Inventory</button>
             </div>
             <div class="subtab-bar toolbar-tab-group" data-toolbar-section="fleet" role="tablist" aria-label="Fleet views" hidden>
@@ -786,6 +787,38 @@
                 </div>
               </section>
             </div>
+          </div>
+
+          <div class="production-panel" id="asset-flow-panel" data-production-panel="asset-flow" role="tabpanel" aria-labelledby="asset-flow-tab">
+            <div class="inv-toolbar">
+              <select id="asset-flow-asset" aria-label="Asset"></select>
+              <select id="asset-flow-period" aria-label="Period"></select>
+              <span id="asset-flow-status" class="activity-filter-note" role="status"></span>
+            </div>
+            <section class="work-surface asset-flow-surface" aria-label="Recorded asset flow">
+              <div id="asset-flow-empty" class="chart-empty" hidden></div>
+              <div id="asset-flow-chart" class="asset-flow-chart">
+                <svg class="asset-flow-ribbons" aria-hidden="true"></svg>
+                <section class="asset-flow-side" data-flow-side="production">
+                  <h3>Produced by</h3>
+                  <div class="asset-flow-side-total" data-flow-total></div>
+                  <ul data-flow-sources></ul>
+                </section>
+                <div class="asset-flow-center">
+                  <div class="asset-flow-balance">
+                    <h2 id="asset-flow-name"></h2>
+                    <strong id="asset-flow-net"></strong>
+                    <span>Net recorded flow</span>
+                  </div>
+                </div>
+                <section class="asset-flow-side" data-flow-side="consumption">
+                  <h3>Used by</h3>
+                  <div class="asset-flow-side-total" data-flow-total></div>
+                  <ul data-flow-sources></ul>
+                </section>
+              </div>
+              <section id="asset-flow-detail" class="asset-flow-detail" aria-label="Selected flow details" hidden></section>
+            </section>
           </div>
 
           <div class="production-panel" data-production-panel="inventory">
@@ -1962,6 +1995,7 @@
     <script src="./c4-crafting-ui.js"></script>
     <script src="./c4-production-report.js"></script>
     <script src="./c4-production-ui.js"></script>
+    <script src="./c4-asset-flow-ui.js"></script>
     <script src="./renderer.js"></script>
     <script src="./c4-ptr-ui.js"></script>
     <script src="./c4-fleet-ui.js"></script>

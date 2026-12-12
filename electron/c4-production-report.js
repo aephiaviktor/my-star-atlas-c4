@@ -184,6 +184,39 @@
     return [...entries].map(([id, label]) => ({ id, label }));
   }
 
+  function assetFlowReport(produced, consumed, cargoId, firstDay, lastDay) {
+    function summarize(report, processes) {
+      if (!report) return { total: null, groups: [] };
+      const bySource = new Map();
+      let total = 0n;
+      for (const row of report.rows) {
+        if (row.cargoId === feeAsset || row.cargoId !== cargoId || row.date < firstDay || row.date > lastDay) continue;
+        const quantity = BigInt(row.quantity);
+        if (!bySource.has(row.source)) {
+          bySource.set(row.source, {
+            id: row.source, label: processes.find(source => source.id === row.source)?.label ?? 'Unknown process',
+            quantity: 0n, rows: [],
+          });
+        }
+        const group = bySource.get(row.source);
+        group.quantity += quantity;
+        group.rows.push(row);
+        total += quantity;
+      }
+      const magnitude = value => value < 0n ? -value : value;
+      const groups = [...bySource.values()].sort((a, b) => {
+        const difference = magnitude(b.quantity) - magnitude(a.quantity);
+        return difference > 0n ? 1 : difference < 0n ? -1 : a.label.localeCompare(b.label);
+      });
+      return { total, groups };
+    }
+
+    const production = summarize(produced, sources);
+    const consumption = summarize(consumed, consumptionSources);
+    const net = production.total === null || consumption.total === null ? null : production.total - consumption.total;
+    return { production, consumption, net };
+  }
+
   function summarizeProduction(rows) {
     const items = new Map();
     const activeDays = new Set();
@@ -261,7 +294,7 @@
   // Atlas Kit reports Claim Stake rates in units per second with 10 fractional bits.
   const claimStakeUnitsPerHour = raw => Number(raw) * 3600 / 1024;
   const model = {
-    productionReport, consumptionReport, summarizeProduction, assetOptions, sources, consumptionSources, feeAsset, fuelAsset,
+    productionReport, consumptionReport, summarizeProduction, assetOptions, assetFlowReport, sources, consumptionSources, feeAsset, fuelAsset,
     claimStakesSource, claimStakeTags, claimStakeCostKey,
     claimStakeRateReport, summarizeClaimStakeRates, claimStakeUnitsPerHour,
   };

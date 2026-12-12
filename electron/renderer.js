@@ -1436,6 +1436,7 @@ async function runFactionBackgroundPrefetch(generation, faction, activeSection) 
   for (const task of tasks) {
     if (generation !== factionPrefetchGeneration) return;
     if (window.C4ConsumptionUI && task.key.startsWith('consumption-')) continue;
+    if (window.C4AssetFlowUI && currentSubtab === 'asset-flow' && task.key === 'production') continue;
     if (task.cached()) continue;
     try {
       await task.load();
@@ -1887,6 +1888,7 @@ function mergeSettingsFromForm(overrides = {}) {
 }
 
 function resetFactionScopedState() {
+  window.C4AssetFlowUI?.reset();
   latestFleetResult = null;
   latestEarningsResult = null;
   latestCargoAllocationResult = null;
@@ -10012,6 +10014,7 @@ function refreshVisibleProductionSubtab() {
   if (window.C4CraftingUI && currentSubtab === 'crafting') return refreshDailyCrafting();
   if (window.C4ProductionUI && currentSubtab === 'production') return refreshDailyProduction();
   if (window.C4ConsumptionUI && currentSubtab === 'consumption') return refreshVisibleConsumptionIdentity();
+  if (currentSubtab === 'asset-flow') return window.C4AssetFlowUI?.refresh();
   if (currentSubtab === 'consumption' && currentConsumptionSubtab === 'mining') return refreshConsMining();
   if (api.ptrTransactions && currentSubtab === 'scanning') return refreshDailySdu();
   if (api.ptrTransactions && currentSubtab === 'consumption' && currentConsumptionSubtab === 'scanning') return refreshConsScanning();
@@ -10080,6 +10083,7 @@ function refreshVisibleIdentity({ force = false } = {}) {
   if (currentSubtab === 'mining') return refreshDailyMining();
   if (currentSubtab === 'crafting') return refreshDailyCrafting({ force });
   if (currentSubtab === 'production') return refreshDailyProduction({ force });
+  if (currentSubtab === 'asset-flow') return window.C4AssetFlowUI?.refresh({ force });
   if (currentSubtab === 'inventory') return refreshInventory();
   return Promise.resolve();
 }
@@ -10106,6 +10110,7 @@ function refreshCurrentVisibleData() {
   if (currentSubtab === 'mining') return refreshDailyMining({ force: true });
   if (currentSubtab === 'crafting') return refreshDailyCrafting({ force: true });
   if (currentSubtab === 'production') return refreshDailyProduction({ force: true });
+  if (currentSubtab === 'asset-flow') return window.C4AssetFlowUI?.refresh({ force: true });
   if (currentSubtab === 'inventory') return refreshInventory({ force: true });
   if (currentSubtab === 'consumption') {
     return refreshVisibleConsumptionIdentity({ force: true });
@@ -10139,6 +10144,7 @@ function setActiveSubtab(subtab) {
       || (api.ptrTransactions && currentConsumptionSubtab === 'scanning')
       || hasInfluxSettings(latestSettings || getFormPayload())) refreshVisibleConsumptionIdentity();
   }
+  if (subtab === 'asset-flow') void window.C4AssetFlowUI?.refresh();
   if (subtab === 'inventory') {
     if (api.ptrTransactions) {
       void refreshInventory();
@@ -10209,6 +10215,7 @@ async function loadInitialState() {
     window.enableC4CraftingUI();
     window.enableC4ProductionUI();
     window.enableC4ProductionUI({ consumption: true });
+    window.enableC4AssetFlowUI();
   }
   setFormValues(settings);
   updateFactionButtons(settings);

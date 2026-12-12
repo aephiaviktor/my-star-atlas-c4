@@ -14,6 +14,30 @@ import { DatabaseSync } from 'node:sqlite';
 const { productionReport, consumptionReport, summarizeProduction, assetOptions, sources, feeAsset } = production;
 const { claimStakeRateReport, summarizeClaimStakeRates, claimStakeUnitsPerHour } = production;
 
+test('Asset Flow reports one asset for the selected dates and preserves signed consumption', () => {
+  const row = (date, source, quantity, cargoId = '2') => ({ date, cargoId, source, quantity });
+  const selected = row('2026-12-01', 'starbase', '9007199254740993');
+  const produced = { rows: [
+    selected, row('2026-12-03', 'hab', '8'),
+    row('2026-12-04', 'hab', '50'),
+    row('2026-12-03', 'scanning', '99', '1'),
+  ] };
+  const consumed = { rows: [
+    row('2026-12-01', 'cargo', '15'),
+    row('2026-12-02', 'mining', '5'),
+    row('2026-12-03', 'mining', '-9'),
+    row('2026-12-03', 'scanning', '10', feeAsset),
+  ] };
+  const flow = production.assetFlowReport(produced, consumed, '2', '2026-12-01', '2026-12-03');
+  assert.equal(flow.production.total, 9007199254741001n);
+  assert.equal(flow.consumption.total, 11n);
+  assert.equal(flow.net, 9007199254740990n);
+  assert.deepEqual(flow.production.groups[0].rows, [selected]);
+  assert.deepEqual(flow.consumption.groups.map(({ label, quantity }) => [label, quantity]), [['Cargo', 15n], ['Mining', -4n]]);
+  assert.equal(production.assetFlowReport(produced, undefined, '2', '2026-12-01', '2026-12-03').net, null);
+  assert.equal(production.assetFlowReport(produced, consumed, feeAsset, '2026-12-01', '2026-12-03').consumption.total, 0n);
+});
+
 test('historical chart groups sum daily quantities and use every selected UTC date', () => {
   const rows = [
     { date: '2026-12-01', entity: 'fleet:MF-03', quantity: '55' },
