@@ -98,7 +98,7 @@
     };
   }
 
-  function consumptionReport({ mining, scanning, stakeConsumption, activityConsumption }) {
+  function consumptionReport({ mining, scanning, crafting, stakeConsumption, activityConsumption }) {
     const miningSupplies = mining && {
       ...mining, entries: mining.entries?.filter(row => String(row.resource) !== fuelAsset),
     };
@@ -108,7 +108,10 @@
       attribution: String(row.cargoId) === fuelAsset ? 'shared-fuel' :
         row.source === 'processing' ? 'processor-input' : 'unattributed',
     })) };
-    const report = productionReport({ mining: miningSupplies, stakeProduction: stakeUsage, activityConsumption, signed: true });
+    const craftingInputs = crafting && { geography: crafting.geography, baselines: crafting.inputs };
+    const report = productionReport({
+      mining: miningSupplies, crafting: craftingInputs, stakeProduction: stakeUsage, activityConsumption, signed: true,
+    });
     report.claimStakeCosts = allocateClaimStakeCosts(report.rows, stakeConsumption?.productionRows);
     for (const row of scanning?.dailyFees ?? []) {
       report.rows.push({
@@ -184,13 +187,23 @@
     return [...entries].map(([id, label]) => ({ id, label }));
   }
 
+  function isAssetFlowRow(row, firstDay, lastDay) {
+    return row.cargoId !== feeAsset && row.date >= firstDay && row.date <= lastDay && BigInt(row.quantity) !== 0n;
+  }
+
+  function assetFlowOptions(produced, consumed, firstDay, lastDay) {
+    return assetOptions([produced, consumed].flatMap(report =>
+      (report?.rows ?? []).filter(row => isAssetFlowRow(row, firstDay, lastDay)),
+    )).sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
+  }
+
   function assetFlowReport(produced, consumed, cargoId, firstDay, lastDay) {
     function summarize(report, processes) {
       if (!report) return { total: null, groups: [] };
       const bySource = new Map();
       let total = 0n;
       for (const row of report.rows) {
-        if (row.cargoId === feeAsset || row.cargoId !== cargoId || row.date < firstDay || row.date > lastDay) continue;
+        if (row.cargoId !== cargoId || !isAssetFlowRow(row, firstDay, lastDay)) continue;
         const quantity = BigInt(row.quantity);
         if (!bySource.has(row.source)) {
           bySource.set(row.source, {
@@ -294,7 +307,8 @@
   // Atlas Kit reports Claim Stake rates in units per second with 10 fractional bits.
   const claimStakeUnitsPerHour = raw => Number(raw) * 3600 / 1024;
   const model = {
-    productionReport, consumptionReport, summarizeProduction, assetOptions, assetFlowReport, sources, consumptionSources, feeAsset, fuelAsset,
+    productionReport, consumptionReport, summarizeProduction, assetOptions, assetFlowOptions, assetFlowReport,
+    sources, consumptionSources, feeAsset, fuelAsset,
     claimStakesSource, claimStakeTags, claimStakeCostKey,
     claimStakeRateReport, summarizeClaimStakeRates, claimStakeUnitsPerHour,
   };

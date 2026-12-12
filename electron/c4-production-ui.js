@@ -170,16 +170,23 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
         if (!source || source === 'maintenance') details.push('Maintenance tracks travel Fuel used by CFMF and CSMF fleets.');
         if (!source || source === 'upgrading') details.push('Upgrading uses observed contributions and installation refunds.');
       }
-      if (!source) notes.push('Starbase and Crafting Hab consumption unavailable');
-      else if (['starbase', 'hab'].includes(source)) notes.push(`${processNames.get(source)} consumption data unavailable`);
-    } else if (coverage && (!source || source === 'starbase' || source === 'hab')) {
+    }
+    if (coverage?.crafting && (!source || source === 'starbase' || source === 'hab')) {
       const crafting = coverage.crafting;
-      notes.push('Crafting uses current recipe yields and estimates output from submitted batches when capture is unavailable');
+      if (consumption) {
+        notes.push('Crafting inputs estimated from confirmed completed jobs');
+        details.push('Inputs use current recipe ingredients times the submitted batch count and are dated to the UTC start of each confirmed completed job.');
+      } else {
+        notes.push('Crafting uses current recipe yields and estimates output from submitted batches when capture is unavailable');
+      }
       if (crafting.error) {
         notes.push('Crafting history incomplete');
         details.push(crafting.error);
       }
-      if (crafting.importing) notes.push('Importing crafting output…');
+      if (crafting.importing) notes.push(consumption ? 'Importing crafting inputs…' : 'Importing crafting output…');
+      else if (consumption && crafting.unresolvedSources?.some(process => !source || source === process)) {
+        notes.push('Some crafting inputs could not be resolved');
+      }
       else if (crafting.missingDates?.length) notes.push('Some crafting output quantities are unavailable');
     }
     if (coverage?.stakes && (!source || stakeProcesses.has(source))) {
@@ -297,7 +304,7 @@ window.enableC4ProductionUI = ({ consumption = false } = {}) => {
       ...(scan?.missingLootDates ?? []), ...(mining?.missingDates ?? []), ...(crafting?.missingDates ?? []),
     ]);
     const incomplete = scan?.importing || scan?.error || (mining && (mining.error || !mining.checkedAt)) ||
-      crafting?.importing || crafting?.error;
+      crafting?.importing || crafting?.error || crafting?.unresolvedSources?.some(source => !process || process === source);
     const fleetSyncDay = mining?.checkedAt?.slice(0, 10);
     const chartRows = rows.map(row => ({
       ...row, partial: stakeProcesses.has(row.source) || activityProcesses.has(row.source) ||

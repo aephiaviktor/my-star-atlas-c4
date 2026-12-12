@@ -50,7 +50,7 @@ export function createCraftingBaseline(store, { rpc, decodeEvidence, commitment,
             return a.profileValidationProfile === profile && a.game === game && a.recipe === closure.recipe &&
               a.system === closure.system && a.starbasePlayer === closure.starbasePlayer &&
               (a.craftingHabInstance ?? null) === closure.hab && /^[1-9]\d*$/.test(quantity)
-              ? { quantity, startedSlot: eligible[index].slot } : null;
+              ? { quantity, startedSlot: eligible[index].slot, startedAt: decoded.time ?? '' } : null;
           }
         }
       }
@@ -68,9 +68,13 @@ export function createCraftingBaseline(store, { rpc, decodeEvidence, commitment,
       job.recipe === row.recipe && job.system === row.system && job.starbasePlayer === row.starbasePlayer &&
       job.hab === row.hab,
     ) ?? []]));
-    // Revisit old cache entries only where a local process observation could improve them.
-    const pending = closures.filter(row => !cached.has(row.id) ||
-      (cached.get(row.id).startedSlot === null && candidates.get(row.id).length > 0));
+    // Older versions saved the batch count without the start date. An empty date
+    // marks a completed lookup whose transaction time was unavailable.
+    const pending = closures.filter(row => {
+      const start = cached.get(row.id);
+      return !start || (start.startedSlot > 0 && start.startedAt === null) ||
+        (start.startedSlot === null && (start.quantity || candidates.get(row.id).length > 0));
+    });
     const page = pending.slice(0, JOBS_PER_PASS);
     const results = await Promise.allSettled(page.map(row => findStart(row, profile)));
     const records = [];
@@ -80,7 +84,10 @@ export function createCraftingBaseline(store, { rpc, decodeEvidence, commitment,
         warning ??= result.reason.message;
       } else {
         const id = page[index].id;
-        const record = result.value ?? { quantity: cached.get(id)?.quantity ?? null, startedSlot: 0 };
+        const previous = cached.get(id);
+        const record = result.value ?? {
+          quantity: previous?.quantity ?? null, startedSlot: previous?.startedSlot ?? 0, startedAt: '',
+        };
         records.push({ id, ...record });
         cached.set(id, record);
       }
@@ -96,7 +103,10 @@ export function createCraftingBaseline(store, { rpc, decodeEvidence, commitment,
           ? candidates.get(row.id).filter(job => job.slot > start.startedSlot)
           : [];
         const batches = captured.length === 1 ? captured[0].quantity : start.quantity;
-        return [{ ...row, batches, basis: captured.length === 1 ? 'observed' : 'submitted' }];
+        return [{
+          ...row, batches, basis: captured.length === 1 ? 'observed' : 'submitted',
+          ...(start.startedAt && { startedAt: start.startedAt, submittedBatches: start.quantity }),
+        }];
       }),
       baselinePending: pending.length > records.length,
       baselineWarning: warning,

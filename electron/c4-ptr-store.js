@@ -45,7 +45,7 @@ class PtrStore {
         PRIMARY KEY (profile, id)
       );
       CREATE TABLE IF NOT EXISTS crafting_baseline (
-        profile TEXT NOT NULL, id TEXT NOT NULL, requested_batches TEXT, started_slot INTEGER,
+        profile TEXT NOT NULL, id TEXT NOT NULL, requested_batches TEXT, started_slot INTEGER, started_at TEXT,
         PRIMARY KEY (profile, id)
       );
       CREATE TABLE IF NOT EXISTS crafting_output (
@@ -94,6 +94,9 @@ class PtrStore {
     const baselineColumns = this.db.prepare('PRAGMA table_info(crafting_baseline)').all();
     if (!baselineColumns.some(column => column.name === 'started_slot')) {
       this.db.exec('ALTER TABLE crafting_baseline ADD COLUMN started_slot INTEGER');
+    }
+    if (!baselineColumns.some(column => column.name === 'started_at')) {
+      this.db.exec('ALTER TABLE crafting_baseline ADD COLUMN started_at TEXT');
     }
     const receiptColumns = this.db.prepare('PRAGMA table_info(scan_receipt)').all();
     if (!receiptColumns.some(column => column.name === 'region_id')) {
@@ -379,17 +382,22 @@ class PtrStore {
   }
 
   craftingBaseline(profile) {
-    const rows = this.db.prepare('SELECT id, requested_batches, started_slot FROM crafting_baseline WHERE profile = ?').all(profile);
-    return new Map(rows.map(row => [row.id, { quantity: row.requested_batches, startedSlot: row.started_slot }]));
+    const rows = this.db.prepare('SELECT id, requested_batches, started_slot, started_at FROM crafting_baseline WHERE profile = ?').all(profile);
+    return new Map(rows.map(row => [row.id, {
+      quantity: row.requested_batches, startedSlot: row.started_slot, startedAt: row.started_at,
+    }]));
   }
 
   saveCraftingBaseline(profile, rows) {
     const insert = this.db.prepare(`
-      INSERT INTO crafting_baseline (profile, id, requested_batches, started_slot) VALUES (?, ?, ?, ?)
-      ON CONFLICT (profile, id) DO UPDATE SET requested_batches = excluded.requested_batches, started_slot = excluded.started_slot
+      INSERT INTO crafting_baseline (profile, id, requested_batches, started_slot, started_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT (profile, id) DO UPDATE SET
+        requested_batches = excluded.requested_batches, started_slot = excluded.started_slot, started_at = excluded.started_at
     `);
     this.write(() => {
-      for (const { id, quantity, startedSlot } of rows) insert.run(profile, id, quantity, startedSlot);
+      for (const { id, quantity, startedSlot, startedAt = null } of rows) {
+        insert.run(profile, id, quantity, startedSlot, startedAt);
+      }
     });
   }
 

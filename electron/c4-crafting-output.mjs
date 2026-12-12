@@ -99,6 +99,23 @@ export function resolveCraftingUnits(rows, definitions, { includeItems = false }
   return output;
 }
 
+export function resolveCraftingInputs(rows, definitions) {
+  const inputs = [];
+  for (const { id, startedAt, source, system, recipe, submittedBatches } of rows) {
+    const definition = definitions.get(recipe);
+    if (!startedAt || !submittedBatches || !definition?.ingredients) continue;
+    const batches = BigInt(submittedBatches);
+    inputs.push({
+      id, time: startedAt, source, system, recipe, recipeName: definition.name,
+      basis: 'submitted-recipe-input',
+      items: definition.ingredients.map(item => ({
+        cargoId: String(item.id), name: item.name, quantity: (batches * item.quantityRaw).toString(),
+      })),
+    });
+  }
+  return inputs;
+}
+
 export function createCraftingProcessWatcher(store, options) {
   return createFinalizedAccountWatcher({
     ...options, program, filtersFor: craftingProcessFilters, description: 'Crafting Processes',

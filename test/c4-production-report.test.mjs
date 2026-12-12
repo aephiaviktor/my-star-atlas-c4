@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { once } from 'node:events';
-import { resolveCraftingUnits } from '../electron/c4-crafting-output.mjs';
+import { resolveCraftingInputs, resolveCraftingUnits } from '../electron/c4-crafting-output.mjs';
 import production from '../electron/c4-production-report.js';
 import scanning from '../electron/c4-scanning-report.js';
 import charts from '../electron/c4-report-charts.js';
@@ -36,6 +36,52 @@ test('Asset Flow reports one asset for the selected dates and preserves signed c
   assert.deepEqual(flow.consumption.groups.map(({ label, quantity }) => [label, quantity]), [['Cargo', 15n], ['Mining', -4n]]);
   assert.equal(production.assetFlowReport(produced, undefined, '2', '2026-12-01', '2026-12-03').net, null);
   assert.equal(production.assetFlowReport(produced, consumed, feeAsset, '2026-12-01', '2026-12-03').consumption.total, 0n);
+});
+
+test('Asset Flow lists only assets with recorded activity in the selected UTC dates', () => {
+  const row = (date, cargoId, name, quantity) => ({ date, cargoId, name, quantity });
+  const produced = { rows: [
+    row('2026-12-01', '2', 'Fuel', '50'),
+    row('2026-12-02', '12', 'Copper Ore', '30'),
+    row('2026-12-03', '34', 'Iron Ore', '0'),
+  ] };
+  const consumed = { rows: [
+    row('2026-12-03', '56', 'Hydrogen', '20'),
+    row('2026-12-03', '1', 'Ammunition', '-10'),
+    row('2026-12-03', feeAsset, 'Network Fees', '3000'),
+  ] };
+  const options = (first, last) => production.assetFlowOptions(produced, consumed, first, last).map(asset => asset.label);
+  assert.deepEqual(options('2026-12-02', '2026-12-03'), ['Ammunition', 'Copper Ore', 'Hydrogen']);
+  assert.deepEqual(options('2026-12-01', '2026-12-01'), ['Fuel']);
+  assert.deepEqual(options('2026-12-04', '2026-12-04'), []);
+});
+
+test('Consumption and Asset Flow count crafting ingredients by submitted batches and start date', () => {
+  const row = (id, source, recipe, submittedBatches) => ({
+    id, source, recipe, system: 'sol', submittedBatches, batches: '120',
+    startedAt: '2026-12-02T23:58:00.000Z', time: '2026-12-03T00:01:00.000Z',
+  });
+  const rows = [
+    row('one', 'starbase', 'copper', '10'), row('two', 'hab', 'iron', '20'),
+    row('missing-start', 'hab', 'iron'), row('missing-recipe', 'starbase', 'unknown', '100'),
+  ];
+  const definitions = new Map([
+    ['copper', { name: 'Copper', ingredients: [{ id: 5, name: 'Copper Ore', quantityRaw: 3n }] }],
+    ['iron', { name: 'Iron', ingredients: [
+      { id: 6, name: 'Iron Ore', quantityRaw: 2n }, { id: 8, name: 'Hydrogen', quantityRaw: 4n },
+    ] }],
+  ]);
+  const inputs = resolveCraftingInputs(rows, definitions);
+  const geography = { systems: [{ id: 'sol', label: 'Sol', region: '1' }] };
+  const report = consumptionReport({ crafting: { inputs, geography } });
+  assert.deepEqual(report.rows.map(item => [item.date, item.source, item.name, item.quantity, item.region]), [
+    ['2026-12-02', 'starbase', 'Copper Ore', '30', '1'],
+    ['2026-12-02', 'hab', 'Iron Ore', '40', '1'],
+    ['2026-12-02', 'hab', 'Hydrogen', '80', '1'],
+  ]);
+  const flow = production.assetFlowReport(undefined, report, '8', '2026-12-02', '2026-12-02');
+  assert.equal(flow.consumption.total, 80n);
+  assert.equal(flow.consumption.groups[0].label, 'Crafting Habs');
 });
 
 test('historical chart groups sum daily quantities and use every selected UTC date', () => {

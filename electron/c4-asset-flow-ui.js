@@ -24,13 +24,17 @@ window.enableC4AssetFlowUI = () => {
   let model, dates, period;
 
   function updateOptions() {
-    const current = assetFilter.value || fuel;
-    const entries = C4Production.assetOptions(
-      sides.flatMap(({ id }) => state.reports?.[id]?.rows ?? []).filter(row => row.cargoId !== C4Production.feeAsset),
-    ).filter(asset => asset.id !== fuel);
-    entries.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
-    assetFilter.replaceChildren(new Option('Fuel', fuel), ...entries.map(({ id, label }) => new Option(label, id)));
-    assetFilter.value = entries.some(({ id }) => id === current) ? current : fuel;
+    const current = assetFilter.value;
+    const entries = C4Production.assetFlowOptions(
+      state.reports?.production, state.reports?.consumption, dates[0], dates.at(-1),
+    );
+    assetFilter.disabled = entries.length === 0;
+    assetFilter.replaceChildren(...(entries.length
+      ? entries.map(({ id, label }) => new Option(label, id))
+      : [new Option('No recorded assets', '')]));
+    assetFilter.value = entries.find(({ id }) => id === current)?.id
+      ?? entries.find(({ id }) => id === fuel)?.id ?? entries[0]?.id ?? '';
+    if (assetFilter.value !== current) selected = null;
   }
 
   function highlight() {
@@ -160,14 +164,21 @@ window.enableC4AssetFlowUI = () => {
           mining?.error || mining?.missingDates?.length || crafting?.importing || crafting?.error ||
           crafting?.missingDates?.length || stakes?.pending || stakes?.warning) notes.push('Partial production history');
     }
-    if (state.reports?.consumption) notes.push('Partial consumption coverage · Starbase Crafting and Crafting Hab inputs unavailable');
+    if (state.reports?.consumption) {
+      const { crafting } = state.reports.consumption.coverage ?? {};
+      notes.push('Partial consumption history');
+      if (crafting?.importing) notes.push('Importing crafting inputs…');
+      else if (crafting?.error || crafting?.unresolvedSources?.length) notes.push('Some crafting inputs could not be resolved');
+      if (crafting) notes.push('Crafting inputs estimated from confirmed completed jobs');
+    }
     status.textContent = [period.label + ' (UTC)', ...notes].join(' · ');
   }
 
   function render() {
-    const asset = assetFilter.value;
     period = C4MiningCharts.miningPeriod(new Date().toISOString(), periodFilter.value);
     dates = C4ReportCharts.datesInPeriod(period);
+    updateOptions();
+    const asset = assetFilter.value;
     model = C4Production.assetFlowReport(state.reports?.production, state.reports?.consumption, asset, dates[0], dates.at(-1));
     chart.hidden = !sides.some(({ id }) => model[id].groups.length);
     empty.hidden = !chart.hidden;
@@ -177,7 +188,7 @@ window.enableC4AssetFlowUI = () => {
           : Object.keys(state.errors ?? {}).length ? 'Some flows could not be loaded for this selection.'
             : 'No recorded production or consumption for this selection.';
     }
-    assetName.textContent = assetFilter.selectedOptions[0].textContent;
+    assetName.textContent = asset ? assetFilter.selectedOptions[0].textContent : '';
     netValue.textContent = model.net == null ? '—' : (model.net > 0n ? '+' : '') + whole(model.net) + ' units';
     netValue.dataset.sign = model.net > 0n ? 'positive' : model.net < 0n ? 'negative' : 'neutral';
 
@@ -217,8 +228,6 @@ window.enableC4AssetFlowUI = () => {
     state = {};
     selected = focused = null;
     geometry.clear();
-    assetFilter.value = fuel;
-    updateOptions();
     render();
   }
 
@@ -249,7 +258,6 @@ window.enableC4AssetFlowUI = () => {
         if (Array.isArray(report?.rows) && !report.error && report.ok !== false) state.reports[id] = report;
         else state.errors[id] = (id === 'production' ? 'Production' : 'Consumption') + ' unavailable';
       }
-      updateOptions();
       render();
       const coverage = Object.values(state.reports).flatMap(report => Object.values(report.coverage ?? {}));
       if (coverage.some(({ importing, pending }) => importing || pending)) {

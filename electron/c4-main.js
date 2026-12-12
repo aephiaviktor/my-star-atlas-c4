@@ -177,24 +177,33 @@ if (!app.requestSingleInstanceLock()) {
       }
       return { ...snapshot, needsColumns: needsColumns && !options.force };
     });
-    async function readCrafting({ profile }, options, forProduction = false) {
+    async function readCrafting({ profile }, options, mode = 'charts') {
       if (!profile) return { error: 'Configure a C4 player profile in Settings.' };
       const [ptr, references] = await Promise.all([getPtrSync(), getReferenceData()]);
-      if (!options.backfill && !forProduction) void ptr.captureCraftingProcesses(profile, { force: options.force === true });
+      if (!options.backfill && mode === 'charts') void ptr.captureCraftingProcesses(profile, { force: options.force === true });
       const report = await ptr.readCraftingActivity(profile, references.loadCraftingBudget, {
         force: options.force === true, backfill: options.backfill === true,
       });
-      const { resolveCraftingUnits } = await import('./c4-crafting-output.mjs');
+      const { resolveCraftingInputs, resolveCraftingUnits } = await import('./c4-crafting-output.mjs');
       const { collections, ...history } = report;
       const [{ requested, baselinePending, baselineWarning }, processing] = await Promise.all([
         ptr.readCraftingBaseline(profile, collections),
-        forProduction ? null : ptr.readClaimStakeResources(profile, references.loadClaimStakeBuildingCatalog, {
+        mode === 'charts' ? ptr.readClaimStakeResources(profile, references.loadClaimStakeBuildingCatalog, {
           force: options.force === true,
-        }).catch(error => ({ rows: [], warning: error.message })),
+        }).catch(error => ({ rows: [], warning: error.message })) : null,
       ]);
-      const baselines = resolveCraftingUnits(requested,
-        await references.loadCraftingRecipes([...new Set(requested.map(row => row.recipe))]),
-        { includeItems: forProduction });
+      if (mode === 'consumption') {
+        const datedStarts = requested.filter(row => row.startedAt);
+        const definitions = await references.loadCraftingRecipes([...new Set(datedStarts.map(row => row.recipe))]);
+        const inputs = resolveCraftingInputs(datedStarts, definitions);
+        const knownInputs = new Set(inputs.map(row => row.id));
+        const unresolvedSources = [...new Set(collections.filter(row => row.closed !== false && !knownInputs.has(row.id))
+          .map(row => row.source))];
+        const geography = await references.loadSystemGeography(inputs);
+        return { ...history, inputs, unresolvedSources, baselinePending, baselineWarning, geography };
+      }
+      const definitions = await references.loadCraftingRecipes([...new Set(requested.map(row => row.recipe))]);
+      const baselines = resolveCraftingUnits(requested, definitions, { includeItems: mode === 'production' });
       const knownBaselines = new Set(baselines.map(row => row.id));
       const baselineUnavailable = collections.filter(row => row.closed !== false && !knownBaselines.has(row.id))
         .map(({ time, source, system, recipe }) => ({ time, source, system, recipe }));
@@ -386,19 +395,25 @@ if (!app.requestSingleInstanceLock()) {
       if (!owner.profile) return { error: 'Configure a C4 player profile in Settings.' };
       if (options.claimStakeRates === true) return readClaimStakeRates(owner, true);
       const miningRequest = readAggregateMining(owner, options, 'consumption').catch(error => ({ error: error.message }));
-      const [mining, scanning, stakeConsumption, activityConsumption, rawMaterialIds] = await Promise.all([
+      const [mining, scanning, crafting, stakeConsumption, activityConsumption, rawMaterialIds] = await Promise.all([
         miningRequest,
         readScanning(owner, { ...options, fleetFilter: '', period: 'launch' }, false),
+        readCrafting(owner, options, 'consumption').catch(error => ({ error: error.message })),
         readStakeResources(owner.profile, options.force === true, 'consumption').catch(error => ({ warning: error.message })),
         readActivityResources(owner, miningRequest).catch(error => ({ warning: error.message })),
         readRawMaterialIds(),
       ]);
       return {
-        ...consumptionReport({ mining, scanning, stakeConsumption, activityConsumption }),
+        ...consumptionReport({ mining, scanning, crafting, stakeConsumption, activityConsumption }),
         rawMaterialIds,
         coverage: {
           scanning: { error: scanning.error, importing: scanning.needsBackfill, retry: scanning.retryBackfill },
           mining: { error: mining.error ?? mining.syncWarning, checkedAt: mining.historyCheckedAt },
+          crafting: {
+            error: crafting.error ?? crafting.warning ?? crafting.baselineWarning,
+            importing: (crafting.needsBackfill && !crafting.warning) || (crafting.baselinePending && !crafting.baselineWarning),
+            unresolvedSources: crafting.unresolvedSources,
+          },
           stakes: { warning: stakeConsumption.warning, pending: stakeConsumption.pending, status: stakeConsumption.status },
           activities: {
             warning: activityConsumption.warning, pending: activityConsumption.pending,
@@ -432,7 +447,7 @@ if (!app.requestSingleInstanceLock()) {
       const [scanning, mining, crafting, stakeProduction, rawMaterialIds] = (await Promise.allSettled([
         readScanning(owner, { ...options, fleetFilter: '', period: 'launch' }, true, true),
         readAggregateMining(owner, options, 'production'),
-        readCrafting(owner, options, true),
+        readCrafting(owner, options, 'production'),
         readStakeResources(owner.profile, options.force === true, 'production'),
         readRawMaterialIds(),
       ])).map(result => result.status === 'fulfilled' ? result.value : { error: String(result.reason?.message ?? result.reason) });

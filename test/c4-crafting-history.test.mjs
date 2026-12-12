@@ -6,7 +6,7 @@ import { ZINK_PTR_GAME_ADDRESS as game, ZINK_PTR_PROGRAM_ADDRESSES } from '@aeph
 import { decodeRecord, DECODER_VERSION } from '../electron/c4-decoder.mjs';
 import { createPtrSync, PTR_START_SLOT } from '../electron/c4-ptr-sync.mjs';
 import { PtrStore } from '../electron/c4-ptr-store.js';
-import { createCraftingProcessWatcher, readCraftingOutput, resolveCraftingUnits } from '../electron/c4-crafting-output.mjs';
+import { createCraftingProcessWatcher, readCraftingOutput, resolveCraftingInputs, resolveCraftingUnits } from '../electron/c4-crafting-output.mjs';
 
 const base58 = getBase58Decoder();
 const key = number => base58.decode(new Uint8Array(32).fill(number));
@@ -244,7 +244,17 @@ test('backfill pairs finalized closures to submitted batches, resumes from saved
   const updated = await sync.readCraftingBaseline(profile, collections);
   assert.deepEqual(updated.requested.map(row => [row.batches, row.basis]), [['120', 'observed']]);
   assert.equal(resolveCraftingUnits(updated.requested, definitions)[0].quantity, '600');
+  definitions.get(recipe).ingredients = [{ id: 8, name: 'Hydrogen', quantityRaw: 2n }];
+  const [inputs] = resolveCraftingInputs(updated.requested, definitions);
+  assert.equal(inputs.time, new Date(started.blockTime * 1000).toISOString());
+  assert.deepEqual(inputs.items, [{ cargoId: '8', name: 'Hydrogen', quantity: '200' }]);
   assert.equal(processReads, 5);
   assert.deepEqual(await sync.readCraftingBaseline(profile, collections), updated);
   assert.equal(processReads, 5);
+
+  // v0.2.54 already cached the verified slot, but didn't save the transaction time.
+  store.saveCraftingBaseline(profile, [{ id: updated.requested[0].id, quantity: '100', startedSlot: started.slot }]);
+  assert.deepEqual(await sync.readCraftingBaseline(profile, collections), updated);
+  assert.deepEqual(await sync.readCraftingBaseline(profile, collections), updated);
+  assert.equal(processReads, 6);
 });
