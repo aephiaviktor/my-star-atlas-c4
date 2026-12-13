@@ -257,4 +257,20 @@ test('backfill pairs finalized closures to submitted batches, resumes from saved
   assert.deepEqual(await sync.readCraftingBaseline(profile, collections), updated);
   assert.deepEqual(await sync.readCraftingBaseline(profile, collections), updated);
   assert.equal(processReads, 6);
+
+  // The store retains the earliest observation, including the notification from the
+  // creation slot. A repeat read must use the actual job size with no extra RPC.
+  store.saveCraftingProcessObservation(profile, { ...observation, slot: started.slot });
+  store.saveCraftingProcessObservation(profile, {
+    ...observation, slot: started.slot, startedAt: older.blockTime, quantity: '777',
+  });
+  assert.deepEqual(await sync.readCraftingBaseline(profile, collections), updated);
+  assert.equal(processReads, 6);
+
+  const oldClosure = legacyRows.find(row => row.id === updated.requested[0].id);
+  store.updateCraftingCollection(profile, oldClosure);
+  const repaired = await sync.readCraftingBaseline(profile, store.craftingCollections(profile));
+  assert.equal(repaired.requested[0].batches, '120');
+  assert.equal(store.craftingCollections(profile).find(row => row.id === oldClosure.id).process, process);
+  assert.equal(processReads, 6);
 });

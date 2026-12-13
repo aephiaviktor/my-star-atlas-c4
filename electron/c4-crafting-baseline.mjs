@@ -15,8 +15,10 @@ export function createCraftingBaseline(store, { rpc, decodeEvidence, commitment,
     const signature = signatureOf(row);
     const [response] = await rpc.transactions([signature]);
     const evidence = await decodeEvidence({ signature, slot: response?.result?.slot, err: null }, response);
-    return craftingCollections(evidence.decoded, response.result, profile, game)
+    const restored = craftingCollections(evidence.decoded, response.result, profile, game)
       .find(collection => collection.id === row.id && collection.closed === true);
+    if (restored) store.updateCraftingCollection(profile, restored);
+    return restored;
   }
 
   async function findStart(row, profile) {
@@ -61,8 +63,18 @@ export function createCraftingBaseline(store, { rpc, decodeEvidence, commitment,
 
   async function advance(profile, collections) {
     const cached = store.craftingBaseline(profile);
-    const closures = collections.filter(row => row.closed === true);
-    const observations = Map.groupBy(store.craftingProcessObservations(profile), job => job.process);
+    const finalized = collections.filter(row => row.closed === true);
+    const savedObservations = store.craftingProcessObservations(profile);
+    const observations = Map.groupBy(savedObservations, job => job.process);
+    // Early releases cached closures without account identities. Only revisit one
+    // when a saved observation could improve its existing base-yield estimate.
+    const observedStarts = new Set(savedObservations.map(job => job.startedAt));
+    const legacy = finalized.filter(row => !row.process &&
+      observedStarts.has(Date.parse(cached.get(row.id)?.startedAt) / 1000));
+    const repairs = await Promise.allSettled(legacy.slice(0, JOBS_PER_PASS).map(row => restoreCollection(row, profile)));
+    const repaired = new Map(repairs.flatMap(result =>
+      result.status === 'fulfilled' && result.value ? [[result.value.id, result.value]] : []));
+    const closures = finalized.map(row => repaired.get(row.id) ?? row);
     const candidates = new Map(closures.map(row => [row.id, observations.get(row.process)?.filter(job =>
       job.slot < row.slot && job.endsAt <= Date.parse(row.time) / 1000 &&
       job.recipe === row.recipe && job.system === row.system && job.starbasePlayer === row.starbasePlayer &&
@@ -78,7 +90,7 @@ export function createCraftingBaseline(store, { rpc, decodeEvidence, commitment,
     const page = pending.slice(0, JOBS_PER_PASS);
     const results = await Promise.allSettled(page.map(row => findStart(row, profile)));
     const records = [];
-    let warning = null;
+    let warning = repairs.find(result => result.status === 'rejected')?.reason.message ?? null;
     for (const [index, result] of results.entries()) {
       if (result.status === 'rejected') {
         warning ??= result.reason.message;
@@ -97,10 +109,12 @@ export function createCraftingBaseline(store, { rpc, decodeEvidence, commitment,
       requested: closures.flatMap(row => {
         const start = cached.get(row.id);
         if (!start?.quantity) return [];
-        // The account address can be reused after cancellation or closure. A snapshot
-        // must be strictly inside this job's lifetime before it can replace the request.
+        // A subscription often captures the finalized account in its creation slot.
+        // Match its on-chain start time at that boundary to exclude a reused address.
+        const startedAt = Date.parse(start.startedAt) / 1000;
         const captured = start.startedSlot > 0
-          ? candidates.get(row.id).filter(job => job.slot > start.startedSlot)
+          ? candidates.get(row.id).filter(job => job.slot > start.startedSlot ||
+            (job.slot === start.startedSlot && job.startedAt === startedAt))
           : [];
         const batches = captured.length === 1 ? captured[0].quantity : start.quantity;
         return [{
@@ -108,7 +122,7 @@ export function createCraftingBaseline(store, { rpc, decodeEvidence, commitment,
           ...(start.startedAt && { startedAt: start.startedAt, submittedBatches: start.quantity }),
         }];
       }),
-      baselinePending: pending.length > records.length,
+      baselinePending: pending.length > records.length || legacy.length > repairs.length || Boolean(warning),
       baselineWarning: warning,
     };
   }

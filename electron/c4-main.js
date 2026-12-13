@@ -180,7 +180,7 @@ if (!app.requestSingleInstanceLock()) {
     async function readCrafting({ profile }, options, mode = 'charts') {
       if (!profile) return { error: 'Configure a C4 player profile in Settings.' };
       const [ptr, references] = await Promise.all([getPtrSync(), getReferenceData()]);
-      if (!options.backfill && mode === 'charts') void ptr.captureCraftingProcesses(profile, { force: options.force === true });
+      if (!options.backfill) void ptr.captureCraftingProcesses(profile, { force: options.force === true });
       const report = await ptr.readCraftingActivity(profile, references.loadCraftingBudget, {
         force: options.force === true, backfill: options.backfill === true,
       });

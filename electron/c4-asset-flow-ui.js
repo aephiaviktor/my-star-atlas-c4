@@ -185,8 +185,17 @@ window.enableC4AssetFlowUI = () => {
       if (crafting && !isRecipeView()) notes.push('Crafting inputs estimated from confirmed completed jobs');
     }
     if (isRecipeView()) notes.push('Matched completed crafting jobs · Dates follow the selected asset');
-    else if (model.production.groups.some(group => group.rows.some(row => row.basis === 'submitted'))) {
-      notes.push('Some crafting output uses base recipe yields');
+    else {
+      let observed = 0n, estimated = 0n;
+      for (const group of model.production.groups) {
+        for (const row of group.rows) {
+          if (row.basis === 'observed') observed += BigInt(row.quantity);
+          if (row.basis === 'submitted') estimated += BigInt(row.quantity);
+        }
+      }
+      if (observed || estimated) {
+        notes.push(`Crafting output: ${whole(observed)} units from observed jobs · ${whole(estimated)} units at base recipe yield`);
+      }
     }
     status.title = isRecipeView()
       ? 'Each amount is from a recipe job linked to this asset. For a job spanning multiple dates, the period is based on the selected asset’s production or usage date.'

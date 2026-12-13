@@ -368,6 +368,11 @@ class PtrStore {
       .map(row => JSON.parse(row.collection));
   }
 
+  updateCraftingCollection(profile, row) {
+    this.db.prepare('UPDATE crafting_collection SET collection = ? WHERE profile = ? AND id = ?')
+      .run(JSON.stringify(row), profile, row.id);
+  }
+
   saveCraftingProcessObservation(profile, observation) {
     this.db.prepare(`
       INSERT INTO crafting_process_observation VALUES (?, ?, ?, ?, ?)
