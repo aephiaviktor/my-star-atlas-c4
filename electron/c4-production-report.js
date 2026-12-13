@@ -230,6 +230,43 @@
     return { production, consumption, net };
   }
 
+  function assetRecipeFlow(jobs, cargoId, firstDay, lastDay) {
+    function relatedAssets(selectedJobs, relatedJobs) {
+      const byId = new Map(relatedJobs.map(job => [job.id, job]));
+      const groups = new Map();
+      const linkedJobs = new Set();
+      for (const job of selectedJobs) {
+        const date = job.time.slice(0, 10);
+        if (date < firstDay || date > lastDay ||
+            !job.items.some(item => item.cargoId === cargoId && BigInt(item.quantity) > 0n)) continue;
+        const counterpart = byId.get(job.id);
+        for (const item of counterpart?.items ?? []) {
+          const quantity = BigInt(item.quantity);
+          if (quantity <= 0n || item.cargoId === cargoId) continue;
+          if (!groups.has(item.cargoId)) {
+            groups.set(item.cargoId, { id: item.cargoId, label: item.name ?? `Cargo #${item.cargoId}`, quantity: 0n, rows: [] });
+          }
+          const group = groups.get(item.cargoId);
+          group.quantity += quantity;
+          group.rows.push({
+            ...item, date, system: job.system, source: job.source, recipe: job.recipe, recipeName: job.recipeName,
+          });
+          linkedJobs.add(job.id);
+        }
+      }
+      return {
+        count: linkedJobs.size,
+        groups: [...groups.values()].sort((a, b) => a.quantity === b.quantity ? a.label.localeCompare(b.label)
+          : a.quantity > b.quantity ? -1 : 1),
+      };
+    }
+
+    return {
+      production: relatedAssets(jobs?.outputs ?? [], jobs?.inputs ?? []),
+      consumption: relatedAssets(jobs?.inputs ?? [], jobs?.outputs ?? []),
+    };
+  }
+
   function summarizeProduction(rows) {
     const items = new Map();
     const activeDays = new Set();
@@ -307,7 +344,7 @@
   // Atlas Kit reports Claim Stake rates in units per second with 10 fractional bits.
   const claimStakeUnitsPerHour = raw => Number(raw) * 3600 / 1024;
   const model = {
-    productionReport, consumptionReport, summarizeProduction, assetOptions, assetFlowOptions, assetFlowReport,
+    productionReport, consumptionReport, summarizeProduction, assetOptions, assetFlowOptions, assetFlowReport, assetRecipeFlow,
     sources, consumptionSources, feeAsset, fuelAsset,
     claimStakesSource, claimStakeTags, claimStakeCostKey,
     claimStakeRateReport, summarizeClaimStakeRates, claimStakeUnitsPerHour,

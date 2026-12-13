@@ -84,6 +84,41 @@ test('Consumption and Asset Flow count crafting ingredients by submitted batches
   assert.equal(flow.consumption.groups[0].label, 'Crafting Habs');
 });
 
+test('Asset Flow links recipe inputs and outputs by job and dates them to the selected asset', () => {
+  const lot = (cargoId, name, quantity) => ({ cargoId, name, quantity });
+  const job = (id, day, source, recipe, ...items) => ({
+    id, time: day + 'T09:00:00Z', source, system: 'sol', recipe, recipeName: recipe, items,
+  });
+  const ore = lot('1', 'Iron Ore', '50');
+  const iron = lot('2', 'Iron', '40');
+  const framework = lot('3', 'Framework', '10');
+  const jobs = {
+    inputs: [
+      job('a', '2026-12-01', 'starbase', 'Iron', ore),
+      job('b', '2026-12-02', 'hab', 'Framework', iron),
+      job('c', '2026-12-02', 'starbase', 'Framework', iron),
+      job('unmatched', '2026-12-02', 'hab', 'Framework', iron),
+    ],
+    outputs: [
+      job('a', '2026-12-02', 'starbase', 'Iron', iron),
+      job('b', '2026-12-03', 'hab', 'Framework', framework),
+      job('c', '2026-12-02', 'starbase', 'Framework', framework),
+      job('unmatched-other', '2026-12-02', 'hab', 'Framework', framework),
+    ],
+  };
+  const flow = production.assetRecipeFlow(jobs, '2', '2026-12-02', '2026-12-02');
+  assert.equal(flow.production.count, 1);
+  assert.equal(flow.production.groups[0].label, 'Iron Ore');
+  assert.equal(flow.production.groups[0].quantity, 50n);
+  assert.equal(flow.production.groups[0].rows[0].date, '2026-12-02');
+  assert.equal(flow.consumption.count, 2);
+  assert.equal(flow.consumption.groups[0].label, 'Framework');
+  assert.equal(flow.consumption.groups[0].quantity, 20n);
+  assert.deepEqual(flow.consumption.groups[0].rows.map(row => [row.date, row.source]),
+    [['2026-12-02', 'hab'], ['2026-12-02', 'starbase']]);
+  assert.deepEqual(production.assetRecipeFlow(jobs, '2', '2026-12-03', '2026-12-03').consumption.groups, []);
+});
+
 test('historical chart groups sum daily quantities and use every selected UTC date', () => {
   const rows = [
     { date: '2026-12-01', entity: 'fleet:MF-03', quantity: '55' },

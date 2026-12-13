@@ -1059,7 +1059,7 @@ select:focus {
 
 .work-surface.asset-flow-surface {
   flex: 0 0 auto;
-  background: radial-gradient(ellipse at 50% 140px, var(--accent-soft), transparent 58%), var(--panel);
+  background: radial-gradient(ellipse at 50% 50%, var(--accent-soft), transparent 68%), var(--panel);
 }
 
 .asset-flow-chart {
@@ -1068,7 +1068,7 @@ select:focus {
   position: relative;
   display: grid;
   grid-template-columns: minmax(152px, 1fr) minmax(280px, 3fr) minmax(152px, 1fr);
-  min-height: 258px;
+  min-height: clamp(460px, 60vh, 760px);
 }
 
 .asset-flow-ribbons {
@@ -1095,6 +1095,7 @@ select:focus {
 .asset-flow-side {
   position: relative;
   min-width: 0;
+  align-self: center;
 }
 
 .asset-flow-side[data-flow-side="consumption"] { text-align: right; }
@@ -1103,7 +1104,7 @@ select:focus {
 
 .asset-flow-side ul {
   display: grid;
-  gap: 7px;
+  gap: clamp(9px, 1.5vh, 18px);
   margin: 12px 0 0;
   padding: 0;
   list-style: none;
@@ -1113,8 +1114,8 @@ select:focus {
   display: grid;
   gap: 3px;
   width: 100%;
-  min-height: 48px;
-  padding: 7px 10px;
+  min-height: 54px;
+  padding: 9px 10px;
   text-align: inherit;
   overflow-wrap: anywhere;
 }
@@ -1130,7 +1131,7 @@ select:focus {
   position: relative;
   display: grid;
   place-items: center;
-  padding: 22px 12px 0;
+  padding: 0 12px;
   pointer-events: none;
 }
 
@@ -1140,7 +1141,7 @@ select:focus {
   gap: 5px;
   min-width: 125px;
   max-width: 100%;
-  padding: 12px;
+  padding: 18px 14px;
   border: 1px solid var(--border-strong);
   border-radius: 8px;
   background: var(--bg-raised);

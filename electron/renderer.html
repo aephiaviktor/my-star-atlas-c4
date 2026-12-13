@@ -793,6 +793,10 @@
             <div class="inv-toolbar">
               <select id="asset-flow-asset" aria-label="Asset"></select>
               <select id="asset-flow-period" aria-label="Period"></select>
+              <div class="earnings-chart-mode-switch" role="group" aria-label="Asset Flow view">
+                <button class="earnings-chart-mode-btn active" type="button" data-asset-flow-view="processes" aria-pressed="true">Processes</button>
+                <button class="earnings-chart-mode-btn" type="button" data-asset-flow-view="recipes" aria-pressed="false">Inputs &amp; Outputs</button>
+              </div>
               <span id="asset-flow-status" class="activity-filter-note" role="status"></span>
             </div>
             <section class="work-surface asset-flow-surface" aria-label="Recorded asset flow">
@@ -808,7 +812,7 @@
                   <div class="asset-flow-balance">
                     <h2 id="asset-flow-name"></h2>
                     <strong id="asset-flow-net"></strong>
-                    <span>Net recorded flow</span>
+                    <span id="asset-flow-caption">Net recorded flow</span>
                   </div>
                 </div>
                 <section class="asset-flow-side" data-flow-side="consumption">

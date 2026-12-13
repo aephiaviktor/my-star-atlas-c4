@@ -200,7 +200,11 @@ if (!app.requestSingleInstanceLock()) {
         const unresolvedSources = [...new Set(collections.filter(row => row.closed !== false && !knownInputs.has(row.id))
           .map(row => row.source))];
         const geography = await references.loadSystemGeography(inputs);
-        return { ...history, inputs, unresolvedSources, baselinePending, baselineWarning, geography };
+        const craftingJobs = options.assetFlow === true ? {
+          inputs,
+          outputs: resolveCraftingUnits(datedStarts, definitions, { includeItems: true }),
+        } : undefined;
+        return { ...history, inputs, unresolvedSources, baselinePending, baselineWarning, geography, craftingJobs };
       }
       const definitions = await references.loadCraftingRecipes([...new Set(requested.map(row => row.recipe))]);
       const baselines = resolveCraftingUnits(requested, definitions, { includeItems: mode === 'production' });
@@ -405,6 +409,7 @@ if (!app.requestSingleInstanceLock()) {
       ]);
       return {
         ...consumptionReport({ mining, scanning, crafting, stakeConsumption, activityConsumption }),
+        craftingJobs: crafting.craftingJobs,
         rawMaterialIds,
         coverage: {
           scanning: { error: scanning.error, importing: scanning.needsBackfill, retry: scanning.retryBackfill },

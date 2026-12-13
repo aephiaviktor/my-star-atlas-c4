@@ -9,9 +9,12 @@ window.enableC4AssetFlowUI = () => {
   const balance = chart.querySelector('.asset-flow-balance');
   const assetName = chart.querySelector('#asset-flow-name');
   const netValue = chart.querySelector('#asset-flow-net');
+  const caption = chart.querySelector('#asset-flow-caption');
   const detail = panel.querySelector('#asset-flow-detail');
+  const viewButtons = [...panel.querySelectorAll('[data-asset-flow-view]')];
   const sides = [...chart.querySelectorAll('[data-flow-side]')].map(section => ({
     id: section.dataset.flowSide,
+    title: section.querySelector('h3'),
     total: section.querySelector('[data-flow-total]'),
     list: section.querySelector('[data-flow-sources]'),
   }));
@@ -20,8 +23,10 @@ window.enableC4AssetFlowUI = () => {
   const keyFor = (side, id) => JSON.stringify([side, id]);
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const fuel = C4Production.fuelAsset;
+  const processNames = new Map(C4Production.consumptionSources.map(({ id, label }) => [id, label]));
   let state = {}, timer, selected, focused, geometry = new Map(), frame;
-  let model, dates, period;
+  let model, dates, period, view = 'processes';
+  const isRecipeView = () => view === 'recipes';
 
   function updateOptions() {
     const current = assetFilter.value;
@@ -58,24 +63,28 @@ window.enableC4AssetFlowUI = () => {
 
     const volume = groups => groups.reduce((sum, group) => sum + magnitude(group.quantity), 0n);
     const maxVolume = Math.max(1, ...sides.map(({ id }) => Number(volume(model[id].groups))));
-    const thickness = quantity => Math.min(140, bounds.height * 0.47) * (Number(magnitude(quantity)) / maxVolume);
     const nextGeometry = new Map();
     for (const { id, list } of sides) {
       const groups = model[id].groups;
+      const scale = isRecipeView() ? Math.max(1, Number(volume(groups))) : maxVolume;
+      const cap = Math.min(center.height, bounds.height * 0.44);
+      const widths = groups.map(({ quantity }) => quantity === 0n ? 0
+        : Math.max(isRecipeView() ? 3 : 1, cap * Number(magnitude(quantity)) / scale));
       const left = id === 'production';
       const endX = (left ? center.left - 10 : center.right + 10) - bounds.left;
-      let endY = centerY - thickness(volume(groups)) / 2;
+      let endY = centerY - widths.reduce((sum, width) => sum + width, 0) / 2;
       for (const [index, group] of groups.entries()) {
-        const height = thickness(group.quantity);
+        const height = widths[index];
         if (!height) continue;
         const button = list.children[index].firstElementChild;
         const node = button.getBoundingClientRect();
         const startX = (left ? node.right + 4 : node.left - 4) - bounds.left;
-        const startY = node.top + node.height / 2 - bounds.top - height / 2;
+        const nodeHeight = Math.min(height, node.height * 0.75);
+        const startY = node.top + node.height / 2 - bounds.top - nodeHeight / 2;
         const control = (startX + endX) / 2;
         const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
         const d = `M ${startX} ${startY} C ${control} ${startY} ${control} ${endY} ${endX} ${endY}
-          L ${endX} ${endY + height} C ${control} ${endY + height} ${control} ${startY + height} ${startX} ${startY + height} Z`;
+          L ${endX} ${endY + height} C ${control} ${endY + height} ${control} ${startY + nodeHeight} ${startX} ${startY + nodeHeight} Z`;
         const key = button.dataset.flowKey;
         path.setAttribute('d', d);
         path.classList.add('asset-flow-ribbon', left ? 'flow-produced' : 'flow-consumed');
@@ -109,30 +118,34 @@ window.enableC4AssetFlowUI = () => {
     detail.hidden = !group;
     detail.replaceChildren();
     if (!group) return;
-    const labels = C4ReportCharts.reportLabels(group.rows, state.reports[selected.side]?.labels);
+    const recipeView = isRecipeView();
+    const labels = C4ReportCharts.reportLabels(group.rows, state.reports[recipeView ? 'consumption' : selected.side]?.labels);
     const contributorNames = new Map();
     const rows = group.rows.map(row => {
       const entity = labels.entity.get(row.entity);
       const system = labels.system.get(row.system);
-      const contributor = JSON.stringify([row.entity ?? row.system, row.recipe ?? row.recipeName]);
-      contributorNames.set(contributor, [entity ?? system, row.recipeName].filter(Boolean).join(' · ') || 'Unattributed');
+      const process = recipeView ? processNames.get(row.source) : null;
+      const contributor = JSON.stringify([process, row.entity ?? row.system, row.recipe ?? row.recipeName]);
+      contributorNames.set(contributor, [process, entity ?? system, row.recipeName].filter(Boolean).join(' · ') || 'Unattributed');
       return { ...row, contributor };
     });
     const contributors = C4ReportCharts.groupRows(rows, 'contributor', contributorNames, 'Unattributed');
-    const daily = C4ReportCharts.groupRows(rows, 'source', new Map(), group.label)[0].days;
+    const daily = C4ReportCharts.groupRows(rows, 'cargoId', new Map(), group.label)[0].days;
     const title = document.createElement('h3');
     title.textContent = group.label + ' · ' + assetName.textContent;
+    const left = selected.side === 'production';
     const chart = createMiningDailyBarCard({
-      resource: selected.side === 'production' ? 'Daily production' : 'Daily consumption',
-      periodLabel: period.label, color: getMiningAssetColor(assetName.textContent),
-      signed: selected.side === 'consumption', total: group.quantity, unit: 'units',
+      resource: recipeView ? (left ? 'Inputs by production day' : 'Outputs by input day')
+        : (left ? 'Daily production' : 'Daily consumption'),
+      periodLabel: period.label, color: getMiningAssetColor(recipeView ? group.label : assetName.textContent),
+      signed: !recipeView && !left, total: group.quantity, unit: 'units',
       days: dates.map(date => ({ label: date + ' UTC', value: daily.get(date) ?? null })),
     });
     const table = document.createElement('table');
     table.className = 'fleet-table asset-flow-table';
     table.setAttribute('aria-label', group.label + ' contributors');
     const headers = table.createTHead().insertRow();
-    for (const label of ['Fleet, Claim Stake, system or recipe', 'Recorded units']) {
+    for (const label of [recipeView ? 'Process, system and recipe' : 'Fleet, Claim Stake, system or recipe', 'Units']) {
       const cell = document.createElement('th');
       cell.scope = 'col';
       cell.textContent = label;
@@ -169,8 +182,15 @@ window.enableC4AssetFlowUI = () => {
       notes.push('Partial consumption history');
       if (crafting?.importing) notes.push('Importing crafting inputs…');
       else if (crafting?.error || crafting?.unresolvedSources?.length) notes.push('Some crafting inputs could not be resolved');
-      if (crafting) notes.push('Crafting inputs estimated from confirmed completed jobs');
+      if (crafting && !isRecipeView()) notes.push('Crafting inputs estimated from confirmed completed jobs');
     }
+    if (isRecipeView()) notes.push('Matched completed crafting jobs · Dates follow the selected asset');
+    else if (model.production.groups.some(group => group.rows.some(row => row.basis === 'submitted'))) {
+      notes.push('Some crafting output uses base recipe yields');
+    }
+    status.title = isRecipeView()
+      ? 'Each amount is from a recipe job linked to this asset. For a job spanning multiple dates, the period is based on the selected asset’s production or usage date.'
+      : 'Only recorded production and usage are included. Opening stock, purchases and transfers can supply assets used during this period.';
     status.textContent = [period.label + ' (UTC)', ...notes].join(' · ');
   }
 
@@ -179,22 +199,32 @@ window.enableC4AssetFlowUI = () => {
     dates = C4ReportCharts.datesInPeriod(period);
     updateOptions();
     const asset = assetFilter.value;
-    model = C4Production.assetFlowReport(state.reports?.production, state.reports?.consumption, asset, dates[0], dates.at(-1));
+    const recipeView = isRecipeView();
+    model = recipeView
+      ? C4Production.assetRecipeFlow(state.reports?.consumption?.craftingJobs, asset, dates[0], dates.at(-1))
+      : C4Production.assetFlowReport(state.reports?.production, state.reports?.consumption, asset, dates[0], dates.at(-1));
     chart.hidden = !sides.some(({ id }) => model[id].groups.length);
     empty.hidden = !chart.hidden;
     if (chart.hidden) {
       empty.textContent = state.noProfile ? 'Configure a C4 player profile in Settings.'
         : state.request ? 'Loading recorded flows…'
           : Object.keys(state.errors ?? {}).length ? 'Some flows could not be loaded for this selection.'
-            : 'No recorded production or consumption for this selection.';
+            : recipeView ? 'No matched crafting inputs or outputs for this selection.'
+              : 'No recorded production or consumption for this selection.';
     }
     assetName.textContent = asset ? assetFilter.selectedOptions[0].textContent : '';
+    netValue.hidden = recipeView;
     netValue.textContent = model.net == null ? '—' : (model.net > 0n ? '+' : '') + whole(model.net) + ' units';
     netValue.dataset.sign = model.net > 0n ? 'positive' : model.net < 0n ? 'negative' : 'neutral';
+    caption.textContent = recipeView ? 'Linked crafting recipes' : 'Net recorded flow';
 
-    for (const { id, total, list } of sides) {
-      const { groups, total: quantity } = model[id];
-      total.textContent = quantity == null ? 'Data unavailable' : whole(quantity) + ' recorded units';
+    for (const { id, title, total, list } of sides) {
+      const { groups, count, total: quantity } = model[id];
+      const left = id === 'production';
+      title.textContent = recipeView ? (left ? 'Inputs' : 'Outputs') : (left ? 'Produced by' : 'Used by');
+      total.textContent = recipeView ? `${whole(count)} linked ${count === 1 ? 'job' : 'jobs'}`
+        : quantity == null ? 'Data unavailable' : groups.length ? whole(quantity) + ' recorded units'
+          : left ? 'No production recorded' : 'No usage recorded';
       list.replaceChildren(...groups.map(group => {
         const item = document.createElement('li');
         const button = document.createElement('button');
@@ -246,7 +276,7 @@ window.enableC4AssetFlowUI = () => {
 
     const options = { faction, force, backfill };
     const request = Promise.allSettled([
-      api.getDailyProduction(options), api.getDailyConsumptionTotal(options),
+      api.getDailyProduction(options), api.getDailyConsumptionTotal({ ...options, assetFlow: true }),
     ]).then(responses => {
       if (state.request !== request || key !== JSON.stringify(getRefreshContext())) return;
       state.request = null;
@@ -276,6 +306,17 @@ window.enableC4AssetFlowUI = () => {
 
   for (const select of [assetFilter, periodFilter]) select.addEventListener('change', () => {
     selected = null;
+    render();
+  });
+  for (const button of viewButtons) button.addEventListener('click', () => {
+    if (view === button.dataset.assetFlowView) return;
+    view = button.dataset.assetFlowView;
+    selected = null;
+    geometry.clear();
+    for (const item of viewButtons) {
+      item.classList.toggle('active', item === button);
+      item.setAttribute('aria-pressed', String(item === button));
+    }
     render();
   });
   periodFilter.append(...C4MiningCharts.periods.map(([id, label]) => new Option(label, id)));
