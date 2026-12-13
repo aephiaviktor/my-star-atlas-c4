@@ -209,23 +209,23 @@ window.enableC4AssetFlowUI = () => {
     updateOptions();
     const asset = assetFilter.value;
     const recipeView = isRecipeView();
+    const flow = C4Production.assetFlowReport(state.reports?.production, state.reports?.consumption, asset, dates[0], dates.at(-1));
     model = recipeView
       ? C4Production.assetRecipeFlow(state.reports?.consumption?.craftingJobs, asset, dates[0], dates.at(-1))
-      : C4Production.assetFlowReport(state.reports?.production, state.reports?.consumption, asset, dates[0], dates.at(-1));
-    chart.hidden = !sides.some(({ id }) => model[id].groups.length);
+      : flow;
+    chart.hidden = !asset;
     empty.hidden = !chart.hidden;
     if (chart.hidden) {
       empty.textContent = state.noProfile ? 'Configure a C4 player profile in Settings.'
         : state.request ? 'Loading recorded flows…'
           : Object.keys(state.errors ?? {}).length ? 'Some flows could not be loaded for this selection.'
-            : recipeView ? 'No matched crafting inputs or outputs for this selection.'
-              : 'No recorded production or consumption for this selection.';
+            : 'No recorded production or consumption for this selection.';
     }
     assetName.textContent = asset ? assetFilter.selectedOptions[0].textContent : '';
-    netValue.hidden = recipeView;
-    netValue.textContent = model.net == null ? '—' : (model.net > 0n ? '+' : '') + whole(model.net) + ' units';
-    netValue.dataset.sign = model.net > 0n ? 'positive' : model.net < 0n ? 'negative' : 'neutral';
-    caption.textContent = recipeView ? 'Linked crafting recipes' : 'Net recorded flow';
+    const { net } = flow;
+    netValue.textContent = net == null ? '—' : (net > 0n ? '+' : '') + whole(net) + ' units';
+    netValue.dataset.sign = net > 0n ? 'positive' : net < 0n ? 'negative' : 'neutral';
+    caption.textContent = net == null ? 'Balance unavailable' : net > 0n ? 'Surplus' : net < 0n ? 'Deficit' : 'Balanced';
 
     for (const { id, title, total, list } of sides) {
       const { groups, count, total: quantity } = model[id];
